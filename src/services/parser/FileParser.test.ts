@@ -17,6 +17,7 @@ describe('FileParser', () => {
     it('returns known extensions', () => {
       const exts = getSupportedExtensions();
       expect(exts).toContain('.txt');
+      expect(exts).toContain('.text');
       expect(exts).toContain('.md');
       expect(exts).toContain('.html');
       expect(exts).toContain('.pdf');
@@ -25,10 +26,8 @@ describe('FileParser', () => {
   });
 
   describe('getAcceptString', () => {
-    it('returns comma-separated extensions with .text', () => {
-      const accept = getAcceptString();
-      expect(accept).toContain('.txt');
-      expect(accept).toContain('.text');
+    it('advertises the extensions the parser supports', () => {
+      expect(getAcceptString().split(',')).toEqual(getSupportedExtensions());
     });
   });
 
