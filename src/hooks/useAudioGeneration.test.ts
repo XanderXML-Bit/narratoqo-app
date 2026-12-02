@@ -62,7 +62,6 @@ vi.mock('@/db/schema', () => {
 
 const text = '  First paragraph.\n\n\tSecond paragraph.  ';
 const segments = segmentText(text, 'project-a');
-const initialStatus = {};
 
 beforeEach(() => {
   resetAudioCacheManager();
@@ -91,7 +90,7 @@ afterEach(() => {
 
 describe('text → segment → audio cache', () => {
   it('synthesizes segment text and persists audio and timing under the project/segment key', async () => {
-    const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
+    const { result } = renderHook(() => useAudioGeneration(segments));
     let audio: CachedAudio | undefined;
     await act(async () => { audio = await result.current.generateSegmentAudio(1); });
 
@@ -111,7 +110,7 @@ describe('text → segment → audio cache', () => {
   });
 
   it('reuses matching audio from memory and from persistence without calling the provider', async () => {
-    const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
+    const { result } = renderHook(() => useAudioGeneration(segments));
     let first: CachedAudio | undefined;
     let warm: CachedAudio | undefined;
     let cold: CachedAudio | undefined;
@@ -125,7 +124,7 @@ describe('text → segment → audio cache', () => {
   });
 
   it('keeps separate keys for segment indexes within one project', async () => {
-    const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
+    const { result } = renderHook(() => useAudioGeneration(segments));
     await act(async () => {
       await result.current.generateSegmentAudio(0);
       await result.current.generateSegmentAudio(1);
@@ -136,18 +135,18 @@ describe('text → segment → audio cache', () => {
   });
 
   it('keeps separate keys for the same segment index in different projects', async () => {
-    const first = renderHook(() => useAudioGeneration(segments, initialStatus));
+    const first = renderHook(() => useAudioGeneration(segments));
     await act(async () => { await first.result.current.generateSegmentAudio(0); });
     first.unmount();
     mocks.projectState.currentProject = { id: 'project-b' };
-    const second = renderHook(() => useAudioGeneration(segmentText(text, 'project-b'), initialStatus));
+    const second = renderHook(() => useAudioGeneration(segmentText(text, 'project-b')));
     await act(async () => { await second.result.current.generateSegmentAudio(0); });
     expect([...mocks.rows.keys()]).toEqual(['project-a-0', 'project-b-0']);
     expect(mocks.synthesize).toHaveBeenCalledTimes(2);
   });
 
   it.each(['provider', 'voice'] as const)('regenerates when the %s changes', async field => {
-    const { result, rerender } = renderHook(() => useAudioGeneration(segments, initialStatus));
+    const { result, rerender } = renderHook(() => useAudioGeneration(segments));
     await act(async () => { await result.current.generateSegmentAudio(0); });
     if (field === 'provider') mocks.settings.defaultProvider = 'piper';
     else mocks.settings.defaultVoiceId = 'voice-b';
@@ -162,7 +161,7 @@ describe('text → segment → audio cache', () => {
   it('deduplicates concurrent requests for the same segment', async () => {
     let complete!: (result: TTSResult) => void;
     mocks.synthesize.mockReturnValue(new Promise(resolve => { complete = resolve; }));
-    const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
+    const { result } = renderHook(() => useAudioGeneration(segments));
     await act(async () => {
       const first = result.current.generateSegmentAudio(0);
       const second = result.current.generateSegmentAudio(0);
@@ -175,7 +174,7 @@ describe('text → segment → audio cache', () => {
   });
 
   it('ignores invalid segment indexes without reading a provider or writing cache entries', async () => {
-    const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
+    const { result } = renderHook(() => useAudioGeneration(segments));
     await act(async () => {
       expect(await result.current.generateSegmentAudio(-1)).toBeUndefined();
       expect(await result.current.generateSegmentAudio(segments.length)).toBeUndefined();

@@ -1,0 +1,47 @@
+{
+  "rate": 8000,
+  "A": {
+    "title": "Amber Finch",
+    "text": "Amber enters.\n\nFinch leaves.",
+    "chunks": [
+      [
+        0.125,
+        0.25
+      ],
+      [
+        0.5,
+        1
+      ]
+    ],
+    "pcm16": [
+      4095,
+      8191,
+      16383,
+      32767
+    ]
+  },
+  "B": {
+    "title": "Blue Reed",
+    "text": "Blue enters.\n\nReed leaves.",
+    "chunks": [
+      [
+        -1,
+        -0.5
+      ],
+      [
+        -0.25,
+        -0.125
+      ]
+    ],
+    "pcm16": [
+      -32768,
+      -16384,
+      -8192,
+      -4096
+    ]
+  },
+  "Empty": {
+    "title": "Blank leaf",
+    "text": ""
+  }
+}

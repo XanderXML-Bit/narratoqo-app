@@ -170,7 +170,7 @@ vi.mock('@/db/schema', () => {
 
 function renderReader() {
   const hook = renderHook(() => {
-    const gen = useAudioGeneration(segments, {});
+    const gen = useAudioGeneration(segments);
     const playback = useSegmentPlayback(segments, gen.generateSegmentAudio, gen.preloadNextSegments, {
       isPaginated: false,
       currentPage: 0,
