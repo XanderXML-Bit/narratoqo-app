@@ -38,6 +38,10 @@ import { useSegmentPlayback, SEEK_STEP_SECONDS } from '@/hooks/useSegmentPlaybac
 
 export function Project() {
   const { id } = useParams<{ id: string }>();
+  return <ProjectReader key={id} id={id} />;
+}
+
+function ProjectReader({ id }: { id: string | undefined }) {
   const navigate = useNavigate();
 
   const { currentProject } = useProjectState();

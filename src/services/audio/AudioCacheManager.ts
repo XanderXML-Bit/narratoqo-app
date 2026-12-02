@@ -1,4 +1,4 @@
-import { db } from '@/db/schema';
+import { db, saveCachedAudio } from '@/db/schema';
 import type { CachedAudio, TTSProviderType } from '@/types';
 
 export interface CacheFilter {
@@ -108,10 +108,10 @@ class AudioCacheManagerImpl {
   }
 
   /**
-   * Save audio to cache and update memory cache.
+   * Save audio to both caches if its project still exists.
    */
-  async save(audio: CachedAudio): Promise<void> {
-    await db.audioCache.put(audio);
+  async save(audio: CachedAudio): Promise<boolean> {
+    if (!(await saveCachedAudio(audio))) return false;
 
     // Update memory cache if project is loaded
     const projectCache = this.cache.get(audio.projectId);
@@ -124,6 +124,7 @@ class AudioCacheManagerImpl {
       this.memoryCacheBytes += audio.sizeBytes;
       this.evictMemoryCache();
     }
+    return true;
   }
 
   /**

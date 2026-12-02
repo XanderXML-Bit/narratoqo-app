@@ -74,8 +74,13 @@ export async function deleteProjectCache(projectId: string): Promise<void> {
   await db.audioCache.where('projectId').equals(projectId).delete();
 }
 
-export async function saveCachedAudio(audio: CachedAudio): Promise<string> {
-  return db.audioCache.put(audio);
+export async function saveCachedAudio(audio: CachedAudio): Promise<boolean> {
+  // Serialize the existence check and write with deleteProject's transaction.
+  return db.transaction('rw', [db.projects, db.audioCache], async () => {
+    if (!(await db.projects.get(audio.projectId))) return false;
+    await db.audioCache.put(audio);
+    return true;
+  });
 }
 
 export async function getCacheSize(): Promise<number> {
