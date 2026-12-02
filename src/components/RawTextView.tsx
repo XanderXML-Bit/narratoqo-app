@@ -1,22 +1,17 @@
-import { useRef, useEffect, useMemo, memo } from 'react';
+import { Fragment, useRef, useEffect, useMemo, memo } from 'react';
+import { buildWordOffsetMap } from '@/services/segmentation/SegmentTimingMapper';
 import type { GlobalTimingMap, GlobalTimingWord } from '@/services/audio/AudioExporter';
-
-// Flat word type with segment context
-interface FlatWord extends GlobalTimingWord {
-  segmentIndex: number;
-  flatIndex: number;
-}
 
 // Word component props
 interface WordProps {
-  word: FlatWord;
+  text: string;
   isActive: boolean;
   isPast: boolean;
   onClick: () => void;
 }
 
 // Memoized Word component - only re-renders when isActive/isPast changes
-const Word = memo(function Word({ word, isActive, isPast, onClick }: WordProps) {
+const Word = memo(function Word({ text, isActive, isPast, onClick }: WordProps) {
   return (
     <span
       role="button"
@@ -30,9 +25,10 @@ const Word = memo(function Word({ word, isActive, isPast, onClick }: WordProps) 
             ? 'text-text-muted'
             : 'text-text-primary hover:bg-surface-dark/50'
       }`}
-      aria-label={`Seek to word: ${word.word}`}
+      aria-current={isActive || undefined}
+      aria-label={`Seek to word: ${text}`}
     >
-      {word.word}{' '}
+      {text}
     </span>
   );
 });
@@ -41,7 +37,7 @@ const Word = memo(function Word({ word, isActive, isPast, onClick }: WordProps) 
  * Binary search to find word at given global time.
  * O(log n) instead of O(n) linear search.
  */
-function findWordAtTime(words: FlatWord[], time: number): number {
+function findWordAtTime(words: GlobalTimingWord[], time: number): number {
   if (words.length === 0) return -1;
 
   let low = 0;
@@ -120,22 +116,15 @@ export function RawTextView({
   }, [isFullAudioMode, currentGlobalTime]);
 
   // Memoize the flat word list to avoid rebuilding on every render
-  const allWords = useMemo<FlatWord[]>(() => {
-    if (!timingMap) return [];
-
-    const words: FlatWord[] = [];
-    let flatIndex = 0;
-    for (const segment of timingMap.segments) {
-      for (const word of segment.words) {
-        words.push({
-          ...word,
-          segmentIndex: segment.segmentIndex,
-          flatIndex: flatIndex++,
-        });
-      }
-    }
-    return words;
-  }, [timingMap]);
+  const allWords = useMemo(() => timingMap?.segments.flatMap(segment => segment.words) ?? [], [timingMap]);
+  // Cached timings can use chunk-local offsets. Match against the displayed source instead.
+  const offsets = useMemo(() => {
+    if (!isFullAudioMode) return [];
+    const timing = allWords.map(({ word, globalStart, globalEnd }) => ({
+      word, startTime: globalStart, endTime: globalEnd,
+    }));
+    return buildWordOffsetMap(originalContent, timing);
+  }, [originalContent, allWords, isFullAudioMode]);
 
   // Use binary search for O(log n) word lookup instead of O(n) linear search
   const currentWordIndex = useMemo(() => {
@@ -143,45 +132,27 @@ export function RawTextView({
     return findWordAtTime(allWords, currentGlobalTime);
   }, [isFullAudioMode, allWords, currentGlobalTime]);
 
-  // If no timing map or not in full audio mode, render plain text
-  if (!isFullAudioMode || !timingMap) {
-    return (
-      <div ref={containerRef} className="max-w-3xl mx-auto">
-        <div className="prose prose-lg prose-invert max-w-none leading-relaxed text-text-primary whitespace-pre-wrap">
-          {originalContent}
-        </div>
-      </div>
-    );
-  }
-
-  // Handle word click for seeking
-  const handleWordClick = (wordIndex: number) => {
-    if (onSeek && allWords[wordIndex]) {
-      onSeek(allWords[wordIndex].globalStart);
-    }
-  };
-
   return (
     <div ref={containerRef} className="max-w-3xl mx-auto">
-      <div className="prose prose-lg prose-invert max-w-none leading-relaxed text-text-primary">
-        {allWords.map((word, index) => {
-          const isActive = index === currentWordIndex;
-          const isPast = index < currentWordIndex;
+      <div className="prose prose-lg prose-invert max-w-none leading-relaxed text-text-primary whitespace-pre-wrap">
+        {offsets.map(({ wordIndex, charStart, charEnd }, i) => {
+          const isActive = wordIndex === currentWordIndex;
 
           return (
-            <span
-              key={word.flatIndex}
-              ref={isActive ? currentWordRef : null}
-            >
-              <Word
-                word={word}
-                isActive={isActive}
-                isPast={isPast}
-                onClick={() => handleWordClick(index)}
-              />
-            </span>
+            <Fragment key={wordIndex}>
+              {originalContent.slice(i === 0 ? 0 : offsets[i - 1].charEnd, charStart)}
+              <span ref={isActive ? currentWordRef : null}>
+                <Word
+                  text={originalContent.slice(charStart, charEnd)}
+                  isActive={isActive}
+                  isPast={wordIndex < currentWordIndex}
+                  onClick={() => onSeek?.(allWords[wordIndex].globalStart)}
+                />
+              </span>
+            </Fragment>
           );
         })}
+        {originalContent.slice(offsets.at(-1)?.charEnd ?? 0)}
       </div>
     </div>
   );

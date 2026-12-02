@@ -170,7 +170,7 @@ export async function generateFullAudio(
  * Build GlobalTimingMap from generated chunks.
  * Maps each word to its global position in the concatenated audio.
  */
-function buildGlobalTimingMap(
+export function buildGlobalTimingMap(
   projectId: string,
   originalText: string,
   generatedChunks: GeneratedChunk[]
@@ -181,7 +181,8 @@ function buildGlobalTimingMap(
   ));
   // Providers need only return word times. Resolve source positions across all chunks,
   // since chunking may trim or normalize whitespace from the original text.
-  const wordOffsets = buildWordOffsetMap(originalText, chunkTimings.flat());
+  const wordOffsets = new Map(buildWordOffsetMap(originalText, chunkTimings.flat())
+    .map(offset => [offset.wordIndex, offset]));
   let wordIndex = 0;
 
   for (let i = 0; i < generatedChunks.length; i++) {
@@ -189,13 +190,13 @@ function buildGlobalTimingMap(
 
     // Convert chunk-local timing to global timing
     const globalWords: GlobalTimingWord[] = chunkTimings[i].map(word => {
-      const offset = wordOffsets[wordIndex++];
+      const offset = wordOffsets.get(wordIndex++);
       return {
         word: word.word,
         globalStart: globalStartTime + word.startTime,
         globalEnd: globalStartTime + word.endTime,
-        charStart: offset.charStart,
-        charEnd: offset.charEnd,
+        charStart: offset?.charStart,
+        charEnd: offset?.charEnd,
       };
     });
 
