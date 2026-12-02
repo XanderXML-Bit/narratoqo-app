@@ -23,21 +23,26 @@ useSegmentPlayback: playSegment
 useAudioGeneration: generateSegmentAudio
   1. Find or register a promise for the segment. Check the project before reusing a promise.
   2. Look up audio in AudioCacheManager (memory and IndexedDB).
-  3. On a cache miss, queue TTS synthesis and cache the result.
-  4. Settle the promise and remove it from the tracker.
+  3. On a cache miss, check the project, then queue TTS synthesis.
+  4. When the queued job starts, check the project again before calling the provider.
+  5. Save the result once. The save refuses the entry if the project is gone.
+  6. Resolve the promise with the audio, or with undefined, and remove the job from the tracker.
 ```
 
 ## Key Components
 
-### 1. Promise Tracker (`generationPromisesRef`)
+### 1. Job Tracker (`generationJobsRef`)
 
-Source: [`generationPromisesRef` in `useAudioGeneration`](https://github.com/XanderXML-Bit/narratoqo-app/blob/d26be5fe548f2bdfbffe650a3609d79278d29a1a/src/hooks/useAudioGeneration.ts#L34).
+Source: `generationJobsRef` in [`useAudioGeneration.ts`](../src/hooks/useAudioGeneration.ts).
 
 ```typescript
-const generationPromisesRef = useRef<Map<number, Promise<CachedAudio | undefined>>>(new Map());
+const generationJobsRef = useRef(new Map<number, {
+  promise: Promise<CachedAudio | undefined>;
+  foreground: boolean;
+}>());
 ```
 
-A React ref holding a Map of segment indices to their in-progress generation promises. This prevents duplicate API calls when:
+A React ref holding a Map of segment indices to their in-progress generation jobs. Each job holds the shared promise and whether a listener is waiting for it. This prevents duplicate API calls when:
 
 - User clicks a segment while it's being preloaded
 - Auto-play advances while preload is in progress
@@ -47,7 +52,7 @@ A React ref holding a Map of segment indices to their in-progress generation pro
 
 Source: [`AudioCacheManager.ts`](../src/services/audio/AudioCacheManager.ts).
 
-The manager keeps prefetched audio blobs in memory. Before serving prefetched audio, it checks the project key in IndexedDB without reading the project text. If the project is gone, the manager drops that project's memory entries. The reader checks the project key on a cache miss before requesting speech.
+The manager keeps prefetched audio blobs in memory. Before serving prefetched audio, it checks the project key in IndexedDB without reading the project text. If the project is gone, the manager drops that project's memory entries. The reader checks the project key on a cache miss before queueing speech, and again when the queued job starts.
 
 ```typescript
 // Prefetch all segment statuses for a project
@@ -62,9 +67,9 @@ await audioCacheManager.save(cacheEntry);
 
 ### 3. Generate Segment Audio Function
 
-Source: [`generateSegmentAudio` in `useAudioGeneration`](https://github.com/XanderXML-Bit/narratoqo-app/blob/d26be5fe548f2bdfbffe650a3609d79278d29a1a/src/hooks/useAudioGeneration.ts#L74-L157).
+Source: `generateSegmentAudio` in [`useAudioGeneration.ts`](../src/hooks/useAudioGeneration.ts).
 
-The core function handles segment audio generation using the **placeholder promise pattern**. This excerpt shows the deduplication flow; the implementation also filters cached audio by provider and voice, and promotes an existing queued preload when playback requests that segment.
+The core function handles segment audio generation using the **placeholder promise pattern**. This excerpt shows the deduplication and deletion checks. The implementation also filters cached audio by provider and voice, updates segment status, reports foreground failures, and promotes an existing queued preload when playback requests that segment.
 
 ```typescript
 const generateSegmentAudio = useCallback(async (
@@ -75,53 +80,67 @@ const generateSegmentAudio = useCallback(async (
   // 1. SYNC CHECK: Is generation already in progress?
   const existingJob = generationJobsRef.current.get(segmentIndex);
   if (existingJob) {
+    // The shared lookup may have read the project before this caller arrived.
     if (!(await projectExists(projectId))) return undefined;
     return existingJob.promise;
   }
 
   // 2. CREATE PLACEHOLDER PROMISE IMMEDIATELY (before any async!)
-  // This is the key to preventing race conditions
+  // This is the key to preventing race conditions. It never rejects.
   let resolvePromise!: (value: CachedAudio | undefined) => void;
-  let rejectPromise!: (error: Error) => void;
-  const placeholderPromise = new Promise<CachedAudio | undefined>((resolve, reject) => {
+  const promise = new Promise<CachedAudio | undefined>(resolve => {
     resolvePromise = resolve;
-    rejectPromise = reject;
   });
-  placeholderPromise.catch(() => {}); // Avoid an unhandled rejection if no caller joins.
-  generationPromisesRef.current.set(segmentIndex, placeholderPromise);
+  const job = { promise, foreground: showSpinner };
+  generationJobsRef.current.set(segmentIndex, job);
 
   try {
-    // 3. Now safe to check cache - other calls will get the placeholder
-    const cached = await audioCacheManager.get(projectId, segmentIndex);
+    // 3. Now safe to check cache - other calls will join the job
+    const cached = await audioCacheManager.get(projectId, segmentIndex, cacheFilter);
     if (cached) {
       resolvePromise(cached);
       return cached;
+    }
+    if (!(await projectExists(projectId))) {
+      resolvePromise(undefined);
+      return undefined;
     }
 
     // 4. Generate new audio through the shared synthesis queue
     const result = await synthesisQueueRef.current!.enqueue(
       segmentIndex,
-      () => provider.synthesize({ text, voiceId }),
-      showSpinner ? 'foreground' : 'background',
+      async () => {
+        // The project can be deleted while this job waits in the queue.
+        if (!(await projectExists(projectId))) return undefined;
+        return provider.synthesize({ text, voiceId });
+      },
+      job.foreground ? 'foreground' : 'background',
     );
-    // ...build cacheEntry from result...
-    await saveCachedAudio(cacheEntry);
-    await audioCacheManager.save(cacheEntry);
+    if (!result) {
+      resolvePromise(undefined);
+      return undefined;
+    }
 
-    resolvePromise(cacheEntry);
-    return cacheEntry;
-  } catch (error) {
-    rejectPromise(error as Error);
+    // 5. Save once. The save checks the project and writes in one transaction,
+    // and returns false if the project was deleted during synthesis.
+    // ...build cacheEntry from result...
+    const saved = await audioCacheManager.save(cacheEntry);
+    const audio = saved ? cacheEntry : undefined;
+    resolvePromise(audio);
+    return audio;
+  } catch {
+    // ...report the error if this is the segment the listener is waiting for...
+    resolvePromise(undefined);
     return undefined;
   } finally {
-    generationPromisesRef.current.delete(segmentIndex);
+    generationJobsRef.current.delete(segmentIndex);
   }
 }, [/* dependencies */]);
 ```
 
 ### 4. Preload Next Segments
 
-Source: [`preloadNextSegments` in `useAudioGeneration`](https://github.com/XanderXML-Bit/narratoqo-app/blob/d26be5fe548f2bdfbffe650a3609d79278d29a1a/src/hooks/useAudioGeneration.ts#L159-L177).
+Source: `preloadNextSegments` in [`useAudioGeneration.ts`](../src/hooks/useAudioGeneration.ts).
 
 Preloads the next 3 readable segments after the current one. Only preloads segments that contain actual readable text (skips empty/whitespace segments):
 
@@ -139,11 +158,9 @@ const preloadNextSegments = useCallback(async (fromIndex: number, count: number 
 
     // Use generateSegmentAudio which handles cache checks and deduplication
     // Pass showSpinner=false for background preloading
-    // Add .catch() to prevent unhandled promise rejections
+    // A preload that tries to join a job can fail its own project lookup.
     generateSegmentAudio(nextIndex, false)
-      .catch(error => {
-        if (!(error instanceof SynthesisCancelledError)) console.warn(`Preload segment ${nextIndex} failed:`, error);
-      });
+      .catch(error => console.warn(`Preload segment ${nextIndex} failed:`, error));
 
     preloaded++;
     index = nextIndex;
@@ -153,7 +170,9 @@ const preloadNextSegments = useCallback(async (fromIndex: number, count: number 
 
 [`playSegment` in `useSegmentPlayback`](https://github.com/XanderXML-Bit/narratoqo-app/blob/d26be5fe548f2bdfbffe650a3609d79278d29a1a/src/hooks/useSegmentPlayback.ts#L236-L250) calls this after starting playback. Cache misses go into the [synthesis queue](../src/services/audio/SynthesisQueue.ts), which runs one synthesis at a time and prioritizes foreground requests.
 
-The `.catch()` handles rejected promises when the preload joins an in-flight request. It ignores intentional queue cancellations and logs other rejections without interrupting playback.
+The shared job promise resolves with `undefined` if generation fails or the queue drops the request. The job also resolves with `undefined` if it finds no project or the save refuses the entry.
+
+A caller that finds an existing job first awaits its own `projectExists` lookup, outside the job’s `try` block. If the project exists, the caller shares the job result. If the project is missing, the caller gets `undefined`. If IndexedDB rejects the lookup, only that caller’s promise rejects. The original job can still return audio. Preload does not await each call, so its `.catch()` logs the rejection without interrupting playback.
 
 ## Race Condition Prevention
 
@@ -180,14 +199,15 @@ The key insight is to **track the promise BEFORE any async operation**:
 │                                                         │
 │  ② Create placeholder promise IMMEDIATELY               │
 │     └─ Track it in promise tracker NOW                  │
-│     └─ Other concurrent calls will get this placeholder │
+│     └─ Other callers check the project before joining   │
 │                                                         │
 │  ③ Safe to do async operations now                      │
 │     └─ Check cache (other calls wait on placeholder)    │
-│     └─ Generate audio via TTS                           │
-│     └─ Cache result                                     │
+│     └─ Check project, then queue synthesis              │
+│     └─ Check project again when the queued job starts   │
+│     └─ Save once; the save refuses a deleted project    │
 │                                                         │
-│  ④ Resolve/reject the placeholder promise               │
+│  ④ Resolve the placeholder promise (it never rejects)   │
 │     └─ Callers that passed the check receive the result │
 │     └─ Remove from promise tracker                      │
 └─────────────────────────────────────────────────────────┘
@@ -198,7 +218,7 @@ The key insight is to **track the promise BEFORE any async operation**:
 - **Sync tracking**: The promise is tracked BEFORE any async work begins
 - **Single generation**: A caller checks the project key in IndexedDB before sharing the existing promise.
 - **Clean resolution**: `resolvePromise(result)` notifies all waiters simultaneously
-- **Error handling**: `rejectPromise(error)` propagates failures to all waiters
+- **Error handling**: Callers that joined receive `undefined` on a handled job failure. A caller whose own project lookup rejects never joins the job.
 
 ## Configuration
 
@@ -231,10 +251,10 @@ To debug duplicate calls, temporarily add logging:
 const generateSegmentAudio = useCallback(async (segmentIndex, showSpinner) => {
   console.log(`[Audio] generateSegmentAudio(${segmentIndex}, showSpinner=${showSpinner})`);
 
-  const existingPromise = generationPromisesRef.current.get(segmentIndex);
-  if (existingPromise) {
-    console.log(`[Audio] Segment ${segmentIndex}: awaiting existing promise`);
-    return existingPromise;
+  const existingJob = generationJobsRef.current.get(segmentIndex);
+  if (existingJob) {
+    console.log(`[Audio] Segment ${segmentIndex}: joining existing job`);
+    // ...keep the project check before returning existingJob.promise
   }
   // ...
 });

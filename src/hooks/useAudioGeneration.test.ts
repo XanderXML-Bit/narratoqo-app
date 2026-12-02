@@ -207,6 +207,56 @@ describe('text → segment → audio cache', () => {
     }
   });
 
+  describe.each([
+    { schedule: 'deleted while queued', deleted: true },
+    { schedule: 'live while queued', deleted: false },
+  ])('checks the project when a queued segment starts ($schedule)', ({ deleted }) => {
+    it(deleted ? 'settles without invoking the provider' : 'synthesizes the queued segment once', async () => {
+      let releaseFirst!: () => void;
+      const firstHeld = new Promise<void>(resolve => { releaseFirst = resolve; });
+      const synthesize = mocks.synthesize.getMockImplementation()!;
+      mocks.synthesize.mockImplementation(async options => {
+        if (options.text === 'First paragraph.') await firstHeld;
+        return synthesize(options);
+      });
+      const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
+      let first!: Promise<CachedAudio | undefined>;
+      let second!: Promise<CachedAudio | undefined>;
+      await act(async () => {
+        first = result.current.generateSegmentAudio(0);
+        await vi.waitFor(() => expect(mocks.synthesize).toHaveBeenCalledTimes(1));
+        second = result.current.generateSegmentAudio(1, false);
+        // Segment 1 passed its pre-queue check and waits behind segment 0.
+        // The provider is read synchronously before the job enters the queue.
+        await vi.waitFor(() => expect(mocks.getProvider).toHaveBeenCalledTimes(2));
+      });
+      if (deleted) mocks.projectExists.mockResolvedValue(false);
+
+      let audio: CachedAudio | undefined;
+      await act(async () => {
+        releaseFirst();
+        await first;
+        audio = await second;
+      });
+
+      expect(mocks.projectExists).toHaveBeenLastCalledWith('project-a');
+      expect(mocks.getProvider).toHaveBeenCalledTimes(2);
+      if (deleted) {
+        expect(mocks.synthesize).toHaveBeenCalledExactlyOnceWith({ text: 'First paragraph.', voiceId: 'voice-a' });
+        expect(audio).toBeUndefined();
+        expect(mocks.rows.has('project-a-1')).toBe(false);
+        expect(result.current.segmentAudioStatus[1]).toBe('idle');
+        expect(mocks.uiActions.addToast).not.toHaveBeenCalled();
+        expect(mocks.playerActions.setError).not.toHaveBeenCalled();
+      } else {
+        expect(mocks.synthesize).toHaveBeenCalledTimes(2);
+        expect(mocks.synthesize).toHaveBeenLastCalledWith({ text: 'Second paragraph.', voiceId: 'voice-a' });
+        expect(audio).toBe(mocks.rows.get('project-a-1'));
+        expect(result.current.segmentAudioStatus[1]).toBe('ready');
+      }
+    });
+  });
+
   it('ignores invalid segment indexes without reading a provider or writing cache entries', async () => {
     const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
     await act(async () => {

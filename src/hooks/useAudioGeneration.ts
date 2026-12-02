@@ -130,14 +130,25 @@ export function useAudioGeneration(
 
       setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'generating' }));
       const provider = getTTSProvider();
+      const projectId = currentProject.id;
       const result = await synthesisQueueRef.current!.enqueue(
         segmentIndex,
-        () => provider.synthesize({
-          text: segment.text,
-          voiceId: settings.defaultVoiceId,
-        }),
+        async () => {
+          // The project can be deleted while this job waits behind another synthesis.
+          if (!(await projectExists(projectId))) return undefined;
+          return provider.synthesize({
+            text: segment.text,
+            voiceId: settings.defaultVoiceId,
+          });
+        },
         job.foreground ? 'foreground' : 'background',
       );
+
+      if (!result) {
+        setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'idle' }));
+        resolvePromise(undefined);
+        return undefined;
+      }
 
       const cacheEntry: CachedAudio = {
         id: `${currentProject.id}-${segmentIndex}`,
