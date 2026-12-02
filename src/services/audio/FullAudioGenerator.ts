@@ -176,21 +176,17 @@ export function buildGlobalTimingMap(
   generatedChunks: GeneratedChunk[]
 ): GlobalTimingMap {
   const segments: GlobalTimingEntry[] = [];
-  const chunkTimings = generatedChunks.map(({ chunk, result }) => (
-    result.timing || estimateWordTiming(chunk.text, result.duration)
-  ));
-  // Providers need only return word times. Resolve source positions across all chunks,
-  // since chunking may trim or normalize whitespace from the original text.
-  const wordOffsets = new Map(buildWordOffsetMap(originalText, chunkTimings.flat())
-    .map(offset => [offset.wordIndex, offset]));
-  let wordIndex = 0;
 
   for (let i = 0; i < generatedChunks.length; i++) {
-    const { globalStartTime, globalEndTime } = generatedChunks[i];
+    const { chunk, result, globalStartTime, globalEndTime } = generatedChunks[i];
+    const sourceRange = { startOffset: chunk.startOffset, endOffset: chunk.endOffset };
+    const timing = result.timing || estimateWordTiming(chunk.text, result.duration);
+    const wordOffsets = new Map(buildWordOffsetMap(originalText, timing, sourceRange)
+      .map(offset => [offset.wordIndex, offset]));
 
     // Convert chunk-local timing to global timing
-    const globalWords: GlobalTimingWord[] = chunkTimings[i].map(word => {
-      const offset = wordOffsets.get(wordIndex++);
+    const globalWords: GlobalTimingWord[] = timing.map((word, wordIndex) => {
+      const offset = wordOffsets.get(wordIndex);
       return {
         word: word.word,
         globalStart: globalStartTime + word.startTime,
@@ -202,6 +198,7 @@ export function buildGlobalTimingMap(
 
     segments.push({
       segmentIndex: i,
+      sourceRange,
       globalStartTime,
       globalEndTime,
       words: globalWords,

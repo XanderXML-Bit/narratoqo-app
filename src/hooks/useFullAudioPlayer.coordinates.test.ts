@@ -45,11 +45,15 @@ const last: LocalSegment = {
 // Supply the exported data format without invoking a codec or a speech provider.
 function track(parts: LocalSegment[]): GlobalTimingMap {
   let offset = 0;
+  let startOffset = 0;
   const segments = parts.map(({ id, duration, words }) => {
     const start = offset;
     offset += duration;
+    const endOffset = startOffset + words.map(([word]) => word).join(' ').length;
+    const sourceRange = { startOffset, endOffset };
+    startOffset = endOffset + 2;
     return {
-      segmentIndex: id, globalStartTime: start, globalEndTime: offset,
+      segmentIndex: id, sourceRange, globalStartTime: start, globalEndTime: offset,
       words: words.map(([word, from, to]) => ({ word, globalStart: start + from, globalEnd: start + to })),
     };
   });

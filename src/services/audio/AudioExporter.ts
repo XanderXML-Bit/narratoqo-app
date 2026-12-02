@@ -16,6 +16,8 @@ export interface GlobalTimingWord {
 
 export interface GlobalTimingEntry {
   segmentIndex: number;
+  /** Half-open UTF-16 range in the original document. */
+  sourceRange: Pick<TextSegment, 'startOffset' | 'endOffset'>;
   globalStartTime: number;
   globalEndTime: number;
   words: GlobalTimingWord[];
@@ -378,6 +380,7 @@ class AudioExporterImpl {
       // Build timing entry with global offsets
       const entry: GlobalTimingEntry = {
         segmentIndex: segment.index,
+        sourceRange: { startOffset: segment.startOffset, endOffset: segment.endOffset },
         globalStartTime: segmentStartTime,
         globalEndTime: nextFrame / sampleRate,
         words: (cached.timing || []).map((w: WordTiming) => ({

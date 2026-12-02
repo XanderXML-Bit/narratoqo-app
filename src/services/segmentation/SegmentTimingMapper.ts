@@ -29,8 +29,15 @@ function insideWord(text: string, index: number): boolean {
 }
 
 /** Return only source matches. Each match retains its original provider index. */
-export function buildWordOffsetMap(originalText: string, timing: WordTiming[]): WordOffsetInfo[] {
+export function buildWordOffsetMap(
+  originalText: string,
+  timing: WordTiming[],
+  { startOffset, endOffset }: Pick<TextSegment, 'startOffset' | 'endOffset'> = {
+    startOffset: 0, endOffset: originalText.length,
+  },
+): WordOffsetInfo[] {
   const offsets: WordOffsetInfo[] = [];
+  const source = originalText.slice(startOffset, endOffset);
   let cursor = 0;
   for (const [wordIndex, word] of timing.entries()) {
     const token = word.word.trim();
@@ -39,18 +46,20 @@ export function buildWordOffsetMap(originalText: string, timing: WordTiming[]): 
     const trailing = token.slice(leading.length).match(/[.,!?;:'")\]”’]+$/)?.[0] ?? '';
     const core = token.slice(leading.length, token.length - trailing.length) || token;
     // Match the first whole occurrence, even if a later one matches the punctuation exactly.
-    let start = originalText.indexOf(core, cursor);
-    while (start !== -1 && (insideWord(originalText, start) || insideWord(originalText, start + core.length))) {
-      start = originalText.indexOf(core, start + 1);
+    let start = source.indexOf(core, cursor);
+    while (start !== -1 && (
+      insideWord(originalText, startOffset + start) || insideWord(originalText, startOffset + start + core.length)
+    )) {
+      start = source.indexOf(core, start + 1);
     }
     if (start === -1) continue;
     let end = start + core.length;
     if (core !== token) {
       const quotedStart = start - leading.length;
-      if (quotedStart >= cursor && originalText.startsWith(leading, quotedStart)) start = quotedStart;
-      if (originalText.startsWith(trailing, end)) end += trailing.length;
+      if (quotedStart >= cursor && source.startsWith(leading, quotedStart)) start = quotedStart;
+      if (source.startsWith(trailing, end)) end += trailing.length;
     }
-    offsets.push({ wordIndex, charStart: start, charEnd: end, timing: word });
+    offsets.push({ wordIndex, charStart: startOffset + start, charEnd: startOffset + end, timing: word });
     cursor = end;
   }
   return offsets;

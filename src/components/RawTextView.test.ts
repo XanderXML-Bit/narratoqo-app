@@ -6,7 +6,10 @@ import { RawTextView } from './RawTextView';
 
 function renderAt(time: number, timing = fixture.timing) {
   const words = timing.map(({ word, startTime, endTime }) => ({ word, globalStart: startTime, globalEnd: endTime }));
-  const segment = { segmentIndex: 0, globalStartTime: 0, globalEndTime: 4, words };
+  const segment = {
+    segmentIndex: 0, globalStartTime: 0, globalEndTime: 4, words,
+    sourceRange: { startOffset: 0, endOffset: fixture.source.length },
+  };
   return renderToStaticMarkup(createElement(RawTextView, {
     originalContent: fixture.source, isFullAudioMode: true, currentGlobalTime: time,
     timingMap: { projectId: 'chapter', segments: [segment], totalDuration: 4, createdAt: new Date(0), contentHash: 'test' },
