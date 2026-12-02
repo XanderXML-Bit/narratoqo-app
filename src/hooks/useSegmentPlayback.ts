@@ -117,10 +117,10 @@ export function useSegmentPlayback(
 
   // Setup audio player callbacks and cleanup
   useEffect(() => {
+    const reportPosition = (time: number) => playerActions.updateCurrentTime(time);
     audioPlayer.setCallbacks({
-      onTimeUpdate: (time) => {
-        playerActions.updateCurrentTime(time);
-      },
+      onTimeUpdate: reportPosition,
+      onSeek: reportPosition,
       onWordUpdate: (index) => {
         setCurrentWordIndex(index);
         playerActions.updateCurrentWord(index);

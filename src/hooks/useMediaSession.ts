@@ -18,83 +18,81 @@ interface MediaSessionConfig {
  * Hook to integrate with the Media Session API for lock screen controls
  */
 export function useMediaSession(config: MediaSessionConfig | null) {
-  // Update metadata
+  const active = config !== null;
+  const { title, artist, album, artwork, onPlay, onPause, onSeekBackward, onSeekForward,
+    onPreviousTrack, onNextTrack, onSeekTo } = config ?? {};
+
   useEffect(() => {
-    if (!config || !('mediaSession' in navigator)) return;
+    if (!active || !('mediaSession' in navigator)) return;
+    const session = navigator.mediaSession;
+    return () => {
+      session.metadata = null;
+      session.playbackState = 'none';
+      setMediaSessionPosition(session);
+    };
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || !('mediaSession' in navigator)) return;
 
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: config.title,
-      artist: config.artist || 'Narratoqo',
-      album: config.album || 'Text to Speech',
-      artwork: config.artwork
+      title,
+      artist: artist || 'Narratoqo',
+      album: album || 'Text to Speech',
+      artwork: artwork
         ? [
-            { src: config.artwork, sizes: '96x96', type: 'image/png' },
-            { src: config.artwork, sizes: '128x128', type: 'image/png' },
-            { src: config.artwork, sizes: '192x192', type: 'image/png' },
-            { src: config.artwork, sizes: '256x256', type: 'image/png' },
-            { src: config.artwork, sizes: '384x384', type: 'image/png' },
-            { src: config.artwork, sizes: '512x512', type: 'image/png' },
+            { src: artwork, sizes: '96x96', type: 'image/png' },
+            { src: artwork, sizes: '128x128', type: 'image/png' },
+            { src: artwork, sizes: '192x192', type: 'image/png' },
+            { src: artwork, sizes: '256x256', type: 'image/png' },
+            { src: artwork, sizes: '384x384', type: 'image/png' },
+            { src: artwork, sizes: '512x512', type: 'image/png' },
           ]
         : [],
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config?.title, config?.artist, config?.album, config?.artwork]);
+  }, [active, title, artist, album, artwork]);
 
-  // Set up action handlers
   useEffect(() => {
-    if (!config || !('mediaSession' in navigator)) return;
+    if (!active || !('mediaSession' in navigator)) return;
+    const session = navigator.mediaSession;
+    let retired = false;
 
-    const handlers: Array<[MediaSessionAction, MediaSessionActionHandler | null]> = [
-      ['play', config.onPlay || null],
-      ['pause', config.onPause || null],
-      ['seekbackward', config.onSeekBackward || null],
-      ['seekforward', config.onSeekForward || null],
-      ['previoustrack', config.onPreviousTrack || null],
-      ['nexttrack', config.onNextTrack || null],
+    const handlers: Array<[MediaSessionAction, MediaSessionActionHandler | undefined]> = [
+      ['play', onPlay],
+      ['pause', onPause],
+      ['seekbackward', onSeekBackward],
+      ['seekforward', onSeekForward],
+      ['previoustrack', onPreviousTrack],
+      ['nexttrack', onNextTrack],
+      ['seekto', onSeekTo && (({ seekTime }) => {
+        if (seekTime !== undefined) onSeekTo(seekTime);
+      })],
     ];
 
-    // Set handlers
-    handlers.forEach(([action, handler]) => {
+    const registered: MediaSessionAction[] = [];
+    for (const [action, handler] of handlers) {
+      if (!handler) continue;
       try {
-        navigator.mediaSession.setActionHandler(action, handler);
+        session.setActionHandler(action, (details) => {
+          if (!retired) handler(details);
+        });
+        registered.push(action);
       } catch (e) {
         console.warn(`Media Session action '${action}' not supported`, e);
       }
-    });
-
-    // SeekTo handler
-    if (config.onSeekTo) {
-      try {
-        navigator.mediaSession.setActionHandler('seekto', (details) => {
-          if (details.seekTime !== undefined) {
-            config.onSeekTo?.(details.seekTime);
-          }
-        });
-      } catch (e) {
-        console.warn('Media Session seekto not supported', e);
-      }
     }
 
-    // Cleanup
     return () => {
-      handlers.forEach(([action]) => {
+      retired = true;
+      for (const action of registered) {
         try {
-          navigator.mediaSession.setActionHandler(action, null);
-        } catch {
-          // Ignore cleanup errors
+          session.setActionHandler(action, null);
+        } catch (e) {
+          console.warn(`Could not clear Media Session action '${action}'`, e);
         }
-      });
+      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    config?.onPlay,
-    config?.onPause,
-    config?.onSeekBackward,
-    config?.onSeekForward,
-    config?.onPreviousTrack,
-    config?.onNextTrack,
-    config?.onSeekTo,
-  ]);
+  }, [active, onPlay, onPause, onSeekBackward, onSeekForward, onPreviousTrack, onNextTrack, onSeekTo]);
 }
 
 /**
@@ -114,15 +112,19 @@ export function updateMediaSessionPosition(
   position: number,
   playbackRate: number = 1
 ) {
-  if ('mediaSession' in navigator) {
-    try {
-      navigator.mediaSession.setPositionState({
-        duration,
-        position: Math.min(position, duration),
-        playbackRate,
-      });
-    } catch {
-      // Ignore errors from invalid position state
-    }
+  if (!('mediaSession' in navigator)) return;
+  if (duration <= 0) setMediaSessionPosition(navigator.mediaSession);
+  else setMediaSessionPosition(navigator.mediaSession, {
+    duration,
+    position: Math.min(position, duration),
+    playbackRate,
+  });
+}
+
+function setMediaSessionPosition(session: MediaSession, state?: MediaPositionState) {
+  try {
+    session.setPositionState(state);
+  } catch {
+    // Position reporting is optional. Keep playback and action cleanup working.
   }
 }
