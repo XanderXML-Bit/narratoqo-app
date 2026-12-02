@@ -91,7 +91,9 @@ export function useAudioGeneration(
 
     const existingJob = generationJobsRef.current.get(segmentIndex);
     if (existingJob) {
-      if (showSpinner) {
+      // A shared lookup may have read the project before this caller arrived.
+      if (!(await projectExists(currentProject.id))) return undefined;
+      if (showSpinner && generationJobsRef.current.get(segmentIndex) === existingJob) {
         // Keep foreground priority even if the cache lookup has not reached the queue yet.
         existingJob.foreground = true;
         synthesisQueueRef.current!.promote(segmentIndex);

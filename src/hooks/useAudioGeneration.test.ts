@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   rows: new Map<string, CachedAudio>(),
   projectState: { currentProject: { id: 'project-a' } },
   settings: { defaultProvider: 'webspeech' as TTSProviderType, defaultVoiceId: 'voice-a' },
+  projectExists: vi.fn(async (_projectId: string) => true),
   synthesize: vi.fn<(options: TTSOptions) => Promise<TTSResult>>(),
   getProvider: vi.fn(),
   playerActions: { setError: vi.fn() },
@@ -34,7 +35,7 @@ vi.mock('@/db/schema', () => {
     return audio.id;
   });
   return {
-    projectExists: async () => true,
+    projectExists: mocks.projectExists,
     saveCachedAudio: put,
     db: {
       audioCache: {
@@ -68,6 +69,7 @@ const initialStatus = {};
 beforeEach(() => {
   resetAudioCacheManager();
   vi.clearAllMocks();
+  mocks.projectExists.mockReset();
   mocks.synthesize.mockReset();
   mocks.getProvider.mockReset();
   mocks.rows.clear();
@@ -173,6 +175,36 @@ describe('text → segment → audio cache', () => {
     });
     expect(mocks.synthesize).toHaveBeenCalledTimes(1);
     expect(mocks.rows.size).toBe(1);
+  });
+
+  it('checks the joining caller before accepting audio from a pre-deletion lookup', async () => {
+    let release!: (audio: CachedAudio) => void;
+    const pendingLookup = new Promise<CachedAudio>(resolve => { release = resolve; });
+    const audio: CachedAudio = {
+      id: 'project-a-0', projectId: 'project-a', chunkIndex: 0,
+      provider: 'webspeech', voiceId: 'voice-a',
+      blob: new Blob([new Uint8Array([19, 61, 167])]), sizeBytes: 3,
+      createdAt: new Date(0), accessedAt: new Date(0),
+    };
+    const get = vi.spyOn(getAudioCacheManager(), 'get').mockReturnValueOnce(pendingLookup);
+    try {
+      const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
+      await act(async () => {
+        const first = result.current.generateSegmentAudio(0);
+        mocks.projectExists.mockResolvedValue(false);
+        const second = result.current.generateSegmentAudio(0);
+        release(audio);
+
+        expect(await first).toBe(audio);
+        expect(await second).toBeUndefined();
+      });
+      expect(mocks.projectExists).toHaveBeenCalledExactlyOnceWith('project-a');
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(mocks.getProvider).not.toHaveBeenCalled();
+      expect(mocks.rows.size).toBe(0);
+    } finally {
+      get.mockRestore();
+    }
   });
 
   it('ignores invalid segment indexes without reading a provider or writing cache entries', async () => {

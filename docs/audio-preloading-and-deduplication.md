@@ -21,7 +21,7 @@ useSegmentPlayback: playSegment
   └─ preloadNextSegments → generateSegmentAudio (background)
 
 useAudioGeneration: generateSegmentAudio
-  1. Reuse or register a promise for the segment (synchronous).
+  1. Find or register a promise for the segment. Check the project before reusing a promise.
   2. Look up audio in AudioCacheManager (memory and IndexedDB).
   3. On a cache miss, queue TTS synthesis and cache the result.
   4. Settle the promise and remove it from the tracker.
@@ -73,9 +73,10 @@ const generateSegmentAudio = useCallback(async (
 ): Promise<CachedAudio | undefined> => {
 
   // 1. SYNC CHECK: Is generation already in progress?
-  const existingPromise = generationPromisesRef.current.get(segmentIndex);
-  if (existingPromise) {
-    return existingPromise;  // Await existing, don't start new
+  const existingJob = generationJobsRef.current.get(segmentIndex);
+  if (existingJob) {
+    if (!(await projectExists(projectId))) return undefined;
+    return existingJob.promise;
   }
 
   // 2. CREATE PLACEHOLDER PROMISE IMMEDIATELY (before any async!)
@@ -175,7 +176,7 @@ The key insight is to **track the promise BEFORE any async operation**:
 │           generateSegmentAudio(segmentIndex)            │
 ├─────────────────────────────────────────────────────────┤
 │  ① Sync check: promise tracker                          │
-│     └─ If promise exists → return it (await existing)   │
+│     └─ If promise exists → check project, then join     │
 │                                                         │
 │  ② Create placeholder promise IMMEDIATELY               │
 │     └─ Track it in promise tracker NOW                  │
@@ -187,7 +188,7 @@ The key insight is to **track the promise BEFORE any async operation**:
 │     └─ Cache result                                     │
 │                                                         │
 │  ④ Resolve/reject the placeholder promise               │
-│     └─ All waiters receive the result                   │
+│     └─ Callers that passed the check receive the result │
 │     └─ Remove from promise tracker                      │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -195,7 +196,7 @@ The key insight is to **track the promise BEFORE any async operation**:
 **Why placeholder promises work:**
 
 - **Sync tracking**: The promise is tracked BEFORE any async work begins
-- **Single generation**: Multiple concurrent calls all await the same promise
+- **Single generation**: A caller checks the project key in IndexedDB before sharing the existing promise.
 - **Clean resolution**: `resolvePromise(result)` notifies all waiters simultaneously
 - **Error handling**: `rejectPromise(error)` propagates failures to all waiters
 
