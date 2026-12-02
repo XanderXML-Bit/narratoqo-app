@@ -612,6 +612,7 @@ export function Project() {
         projectTitle={currentProject.title}
         segments={segments}
         segmentAudioStatus={exportAudioStatus}
+        cacheFilter={{ provider: settings.defaultProvider, voiceId: settings.defaultVoiceId }}
       />
       </ViewErrorBoundary>
     </div>
