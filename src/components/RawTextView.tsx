@@ -13,16 +13,27 @@ interface WordProps {
   isActive: boolean;
   isPast: boolean;
   onClick: () => void;
+  onSpaceClaim?: () => void;
 }
 
 // Memoized Word component - only re-renders when isActive/isPast changes
-const Word = memo(function Word({ word, isActive, isPast, onClick }: WordProps) {
+const Word = memo(function Word({ word, isActive, isPast, onClick, onSpaceClaim }: WordProps) {
   return (
     <span
       role="button"
       tabIndex={0}
       onClick={onClick}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          onClick();
+        } else if (e.key === ' ' && !e.repeat && !e.defaultPrevented && !e.nativeEvent.isComposing &&
+          !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.currentTarget.isContentEditable) {
+          e.preventDefault();
+          onSpaceClaim?.();
+          onClick();
+        }
+      }}
       className={`cursor-pointer transition-all duration-100 ${
         isActive
           ? 'bg-accent/50 text-text-primary rounded px-0.5 font-medium'
@@ -91,6 +102,7 @@ interface RawTextViewProps {
   isFullAudioMode?: boolean;
   /** Callback when user clicks a position in the text (returns approximate global time) */
   onSeek?: (globalTime: number) => void;
+  onSpaceClaim?: () => void;
 }
 
 /**
@@ -105,6 +117,7 @@ export function RawTextView({
   currentGlobalTime = 0,
   isFullAudioMode = false,
   onSeek,
+  onSpaceClaim,
 }: RawTextViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const currentWordRef = useRef<HTMLSpanElement>(null);
@@ -178,6 +191,7 @@ export function RawTextView({
                 isActive={isActive}
                 isPast={isPast}
                 onClick={() => handleWordClick(index)}
+                onSpaceClaim={onSpaceClaim}
               />
             </span>
           );

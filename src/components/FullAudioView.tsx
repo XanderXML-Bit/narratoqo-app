@@ -20,6 +20,21 @@ import type { GlobalTimingMap, ExportProgress } from '@/services/audio/AudioExpo
 import type { TextSegment } from '@/services/segmentation';
 import { SEEK_STEP_SECONDS } from '@/utils/constants';
 
+const SPACE_CONTROLS = 'button, input, select, textarea, a[href], summary, label, ' +
+  '[role="button"], [role="link"], [tabindex]:not([tabindex="-1"])';
+
+const isSpace = (e: KeyboardEvent) => e.code === 'Space' || e.key === ' ';
+const isPlainSpace = (e: KeyboardEvent) => e.key === ' ' && !e.isComposing &&
+  !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+
+function isPlayerBackground(e: KeyboardEvent, container: HTMLElement) {
+  const path = e.composedPath();
+  // The body receives Space when the player opens without a focused control.
+  return (path.includes(container) || e.target === document.body) &&
+    !path.some(node => node instanceof HTMLElement &&
+      (node.isContentEditable || node.matches(SPACE_CONTROLS)));
+}
+
 interface FullAudioViewProps {
   projectId: string;
   projectTitle: string;
@@ -56,6 +71,8 @@ export function FullAudioView({
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationError, setGenerationError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const statusViewRef = useRef<HTMLDivElement>(null);
+  const spaceClaimed = useRef(false);
   // Entering Full Audio Mode is a request to listen: play once the audio is ready.
   const autoplayPendingRef = useRef(true);
 
@@ -149,18 +166,64 @@ export function FullAudioView({
   const handleVolumeChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => actions.setVolume(parseFloat(e.target.value)), [actions]);
   const handleSpeedChange = useCallback((e: React.ChangeEvent<HTMLSelectElement>) => actions.setPlaybackRate(parseFloat(e.target.value)), [actions]);
 
+  const claimSpace = useCallback(() => { spaceClaimed.current = true; }, []);
+
+  // Keep the claim across focus changes and playback updates, but not between presses.
+  useEffect(() => {
+    // A repeat seen before any fresh press here belongs to a press that began before mount.
+    spaceClaimed.current = true;
+    const clearClaim = () => { spaceClaimed.current = false; };
+    const guardSpaceRepeat = (e: KeyboardEvent) => {
+      if (!isSpace(e)) return;
+      if (!e.repeat) {
+        clearClaim();
+        return;
+      }
+      if (!spaceClaimed.current) return;
+      const container = containerRef.current;
+      const view = container ?? statusViewRef.current;
+      if (!view) return;
+      const path = e.composedPath();
+      // A modifier pressed during the hold does not give a button a new Space press.
+      if ((container && isPlainSpace(e) && isPlayerBackground(e, container)) || (path.includes(view) &&
+        !path.some(node => node instanceof HTMLElement && node.isContentEditable) &&
+        path.some(node => node instanceof HTMLElement && node.matches('button, [role="button"]')))) {
+        // Keep a held shortcut from scrolling or arming a newly focused button.
+        e.preventDefault();
+      }
+    };
+    const releaseSpace = (e: KeyboardEvent) => { if (isSpace(e)) clearClaim(); };
+
+    window.addEventListener('keydown', guardSpaceRepeat, true);
+    window.addEventListener('keyup', releaseSpace, true);
+    window.addEventListener('blur', clearClaim);
+    return () => {
+      clearClaim();
+      window.removeEventListener('keydown', guardSpaceRepeat, true);
+      window.removeEventListener('keyup', releaseSpace, true);
+      window.removeEventListener('blur', clearClaim);
+    };
+  }, [projectId]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isSpace(e)) {
+        const container = containerRef.current;
+        if (e.repeat || e.defaultPrevented || !isPlainSpace(e) ||
+            !container || !isPlayerBackground(e, container)) return;
+
+        e.preventDefault();
+        claimSpace();
+        actions.togglePlay();
+        return;
+      }
+
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
 
       switch (e.code) {
-        case 'Space':
-          e.preventDefault();
-          actions.togglePlay();
-          break;
         case 'ArrowLeft':
           e.preventDefault();
           actions.seek(state.currentTime - SEEK_STEP_SECONDS);
@@ -178,12 +241,12 @@ export function FullAudioView({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [actions, state.currentTime, onClose]);
+  }, [actions, state.currentTime, onClose, claimSpace]);
 
   // Loading state
   if (isGenerating || state.isLoading) {
     return (
-      <div className="flex flex-col h-full bg-surface">
+      <div ref={statusViewRef} className="flex flex-col h-full bg-surface">
         {/* Header */}
         <header className="flex items-center gap-4 px-6 py-4 border-b border-surface-light">
           <button
@@ -235,7 +298,7 @@ export function FullAudioView({
   const errorMessage = generationError || state.error;
   if (errorMessage) {
     return (
-      <div className="flex flex-col h-full bg-surface">
+      <div ref={statusViewRef} className="flex flex-col h-full bg-surface">
         {/* Header */}
         <header className="flex items-center gap-4 px-6 py-4 border-b border-surface-light">
           <button
@@ -302,6 +365,7 @@ export function FullAudioView({
           currentGlobalTime={state.currentTime}
           isFullAudioMode={true}
           onSeek={handleSeek}
+          onSpaceClaim={claimSpace}
         />
       </main>
 
