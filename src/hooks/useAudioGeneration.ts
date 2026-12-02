@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import { useSettingsState, usePlayerActions, useUIActions, useProjectState } from '@/stores';
+import { projectExists } from '@/db/schema';
 import { getAudioCacheManager } from '@/services/audio';
 import { SynthesisQueue } from '@/services/audio/SynthesisQueue';
 import { useTTSProvider } from '@/hooks/useTTSProvider';
@@ -115,6 +116,12 @@ export function useAudioGeneration(
         setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'ready' }));
         resolvePromise(cached);
         return cached;
+      }
+
+      if (!(await projectExists(currentProject.id))) {
+        setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'idle' }));
+        resolvePromise(undefined);
+        return undefined;
       }
 
       const segment = segments[segmentIndex];

@@ -33,6 +33,10 @@ export async function getProject(id: string): Promise<Project | undefined> {
   return db.projects.get(id);
 }
 
+export async function projectExists(id: string): Promise<boolean> {
+  return (await db.projects.where('id').equals(id).count()) !== 0;
+}
+
 export async function getAllProjects(): Promise<Project[]> {
   return db.projects.orderBy('updatedAt').reverse().toArray();
 }

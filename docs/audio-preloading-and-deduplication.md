@@ -47,7 +47,7 @@ A React ref holding a Map of segment indices to their in-progress generation pro
 
 Source: [`AudioCacheManager.ts`](../src/services/audio/AudioCacheManager.ts).
 
-In-memory cache backed by IndexedDB. Provides fast lookups without hitting the database for every request.
+The manager keeps prefetched audio blobs in memory. Before serving prefetched audio, it checks the project key in IndexedDB without reading the project text. If the project is gone, the manager drops that project's memory entries. The reader checks the project key on a cache miss before requesting speech.
 
 ```typescript
 // Prefetch all segment statuses for a project

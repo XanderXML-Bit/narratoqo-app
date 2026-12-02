@@ -34,6 +34,7 @@ vi.mock('@/db/schema', () => {
     return audio.id;
   });
   return {
+    projectExists: async () => true,
     saveCachedAudio: put,
     db: {
       audioCache: {
