@@ -86,6 +86,12 @@ export function useAudioGeneration(
     if (!currentProject || !segments[segmentIndex]) return undefined;
 
     const requestId = showSpinner ? ++foregroundRequestIdRef.current : null;
+    if (showSpinner && foregroundSegmentRef.current !== null) {
+      // A switch retires the previous spinner before the new join can fail.
+      foregroundSegmentRef.current = null;
+      setGeneratingSegmentIndex(null);
+    }
+
     const existingJob = generationJobsRef.current.get(segmentIndex);
     // A shared lookup may have read the project before this caller arrived.
     if (existingJob && !(await projectExists(currentProject.id))) return undefined;

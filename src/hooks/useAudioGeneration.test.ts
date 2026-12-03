@@ -245,11 +245,63 @@ describe('text → segment → audio cache', () => {
     }
   });
 
-  it.each(['a newer request took over', 'the preload finished'])('leaves foreground state alone if %s during a join', async schedule => {
+  it.each(['deleted project', 'database error'])('clears the previous spinner when a switch fails (%s)', async failure => {
+    let releaseLookups!: () => void;
+    const pendingLookup = new Promise<undefined>(resolve => { releaseLookups = () => resolve(undefined); });
+    const get = vi.spyOn(getAudioCacheManager(), 'get').mockReturnValue(pendingLookup);
+    try {
+      const { result } = renderHook(() => useAudioGeneration(segments, initialStatus));
+      let firstPreload!: Promise<CachedAudio | undefined>;
+      let secondPreload!: Promise<CachedAudio | undefined>;
+      let firstJoin!: Promise<CachedAudio | undefined>;
+      await act(async () => {
+        firstPreload = result.current.generateSegmentAudio(0, false);
+        secondPreload = result.current.generateSegmentAudio(1, false);
+        firstJoin = result.current.generateSegmentAudio(0);
+      });
+      expect(result.current.generatingSegmentIndex).toBe(0);
+
+      await act(async () => {
+        if (failure === 'deleted project') {
+          mocks.projectExists.mockResolvedValueOnce(false);
+          await expect(result.current.generateSegmentAudio(1)).resolves.toBeUndefined();
+        } else {
+          const error = new Error('Project lookup aborted');
+          mocks.projectExists.mockRejectedValueOnce(error);
+          await expect(result.current.generateSegmentAudio(1)).rejects.toBe(error);
+        }
+      });
+      expect(result.current.generatingSegmentIndex).toBeNull();
+      expect(mocks.synthesize).not.toHaveBeenCalled();
+
+      await act(async () => {
+        releaseLookups();
+        const firstAudio = await firstPreload;
+        expect(firstAudio).toBeDefined();
+        expect(await firstJoin).toBe(firstAudio);
+        expect(await secondPreload).toBeDefined();
+      });
+      expect(result.current.generatingSegmentIndex).toBeNull();
+      expect(mocks.synthesize).toHaveBeenCalledTimes(2);
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it.each([
+    { schedule: 'a newer request takes over', finishPreload: false, outcome: 'present' },
+    { schedule: 'the preload finishes', finishPreload: true, outcome: 'present' },
+    { schedule: 'a superseded lookup returns false', finishPreload: false, outcome: 'deleted' },
+    { schedule: 'a superseded lookup throws', finishPreload: false, outcome: 'aborted' },
+  ])('leaves foreground state alone when $schedule', async ({ finishPreload, outcome }) => {
     let releaseLookup!: () => void;
     const pendingLookup = new Promise<undefined>(resolve => { releaseLookup = () => resolve(undefined); });
     let allowJoin!: (exists: boolean) => void;
-    const joinCheck = new Promise<boolean>(resolve => { allowJoin = resolve; });
+    let rejectJoin!: (error: Error) => void;
+    const joinCheck = new Promise<boolean>((resolve, reject) => {
+      allowJoin = resolve;
+      rejectJoin = reject;
+    });
     let releaseNewer!: () => void;
     const newerLookup = new Promise<undefined>(resolve => { releaseNewer = () => resolve(undefined); });
     const get = vi.spyOn(getAudioCacheManager(), 'get')
@@ -261,7 +313,7 @@ describe('text → segment → audio cache', () => {
       mocks.projectExists.mockReturnValueOnce(joinCheck);
       const older = result.current.generateSegmentAudio(0);
       let newer: Promise<CachedAudio | undefined> | undefined;
-      if (schedule === 'the preload finished') {
+      if (finishPreload) {
         await act(async () => {
           releaseLookup();
           await preload;
@@ -270,12 +322,22 @@ describe('text → segment → audio cache', () => {
         await act(async () => { newer = result.current.generateSegmentAudio(1); });
       }
 
-      await act(async () => { allowJoin(true); });
+      await act(async () => {
+        if (outcome === 'aborted') {
+          const error = new Error('Project lookup aborted');
+          rejectJoin(error);
+          await expect(older).rejects.toBe(error);
+        } else {
+          allowJoin(outcome === 'present');
+          if (outcome === 'deleted') await expect(older).resolves.toBeUndefined();
+        }
+      });
       expect(result.current.generatingSegmentIndex).toBe(newer ? 1 : null);
       await act(async () => {
         releaseLookup();
         releaseNewer();
-        expect(await older).toBe(await preload);
+        const audio = await preload;
+        if (outcome === 'present') expect(await older).toBe(audio);
         await newer;
       });
       expect(result.current.generatingSegmentIndex).toBeNull();
