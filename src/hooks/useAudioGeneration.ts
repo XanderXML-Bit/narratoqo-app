@@ -31,6 +31,7 @@ export function useAudioGeneration(
   const [segmentAudioStatus, setSegmentAudioStatus] = useState<Record<number, 'idle' | 'generating' | 'ready'>>({});
   const [generatingSegmentIndex, setGeneratingSegmentIndex] = useState<number | null>(null);
   const foregroundSegmentRef = useRef<number | null>(null);
+  const foregroundRequestIdRef = useRef(0);
   const readerMountedRef = useRef(false);
 
   useLayoutEffect(() => {
@@ -84,16 +85,19 @@ export function useAudioGeneration(
   const generateSegmentAudio = useCallback(async (segmentIndex: number, showSpinner = true): Promise<CachedAudio | undefined> => {
     if (!currentProject || !segments[segmentIndex]) return undefined;
 
-    if (showSpinner) {
+    const requestId = showSpinner ? ++foregroundRequestIdRef.current : null;
+    const existingJob = generationJobsRef.current.get(segmentIndex);
+    // A shared lookup may have read the project before this caller arrived.
+    if (existingJob && !(await projectExists(currentProject.id))) return undefined;
+
+    const jobIsPending = !existingJob || generationJobsRef.current.get(segmentIndex) === existingJob;
+    if (jobIsPending && requestId === foregroundRequestIdRef.current) {
       foregroundSegmentRef.current = segmentIndex;
       setGeneratingSegmentIndex(segmentIndex);
     }
 
-    const existingJob = generationJobsRef.current.get(segmentIndex);
     if (existingJob) {
-      // A shared lookup may have read the project before this caller arrived.
-      if (!(await projectExists(currentProject.id))) return undefined;
-      if (showSpinner && generationJobsRef.current.get(segmentIndex) === existingJob) {
+      if (showSpinner && jobIsPending) {
         // Keep foreground priority even if the cache lookup has not reached the queue yet.
         existingJob.foreground = true;
         synthesisQueueRef.current!.promote(segmentIndex);
