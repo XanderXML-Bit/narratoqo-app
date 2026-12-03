@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useProjectState, useProjectActions, usePlayerState, usePlayerActions, useUIActions } from '@/stores';
+import { projectExists } from '@/db/schema';
 import { getAudioPlayer } from '@/services/audio';
 import { findNextReadableSegment, getPageForSegment, hasReadableText, type TextSegment } from '@/services/segmentation';
 import type { CachedAudio, WordTiming } from '@/types';
@@ -117,10 +118,10 @@ export function useSegmentPlayback(
 
   // Setup audio player callbacks and cleanup
   useEffect(() => {
+    const reportPosition = (time: number) => playerActions.updateCurrentTime(time);
     audioPlayer.setCallbacks({
-      onTimeUpdate: (time) => {
-        playerActions.updateCurrentTime(time);
-      },
+      onTimeUpdate: reportPosition,
+      onSeek: reportPosition,
       onWordUpdate: (index) => {
         setCurrentWordIndex(index);
         playerActions.updateCurrentWord(index);
@@ -232,6 +233,22 @@ export function useSegmentPlayback(
       return;
     }
     if (!isCurrent() || suspendedRef.current) return;
+
+    // A peer can delete the project while the cache result or decoded audio is pending.
+    let canPlay = false;
+    try {
+      canPlay = await projectExists(currentProject.id);
+    } catch (error) {
+      if (isCurrent()) {
+        addToast({ type: 'error', message: error instanceof Error ? error.message : 'Failed to load project' });
+      }
+    }
+    if (!isCurrent() || suspendedRef.current) return;
+    if (!canPlay) {
+      audioPlayer.unload();
+      setPreparing(null);
+      return;
+    }
 
     loadedSegmentRef.current = targetIndex;
     setCurrentTiming(cachedAudio.timing);

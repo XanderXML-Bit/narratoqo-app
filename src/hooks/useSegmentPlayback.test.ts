@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TTSOptions, TTSResult, WordTiming } from '@/types';
 import { useAudioGeneration } from './useAudioGeneration';
 import { useSegmentPlayback } from './useSegmentPlayback';
-import { resetAudioCacheManager } from '@/services/audio/AudioCacheManager';
+import { getAudioCacheManager, resetAudioCacheManager } from '@/services/audio/AudioCacheManager';
 import { segmentText } from '@/services/segmentation/TextSegmenter';
 import { SAMPLE_TEXT } from '@/services/sampleProject';
 
@@ -30,6 +30,7 @@ type PlayerCallbacks = {
 
 const mocks = vi.hoisted(() => ({
   rows: new Map<string, unknown>(),
+  projectPresent: true,
   blobSegment: new WeakMap<Blob, number>(),
   log: [] as Array<{ type: 'play' | 'end' | 'stop'; seg: number; at: number; card: number; timingFor: number }>,
   player: null as unknown,
@@ -155,7 +156,7 @@ vi.mock('@/db/schema', () => {
     return audio.id;
   });
   return {
-    projectExists: async () => true,
+    projectExists: async (id: string) => id === 'p' && mocks.projectPresent,
     saveCachedAudio: put,
     db: {
       audioCache: {
@@ -171,7 +172,7 @@ vi.mock('@/db/schema', () => {
 
 function renderReader() {
   const hook = renderHook(() => {
-    const gen = useAudioGeneration(segments, {});
+    const gen = useAudioGeneration(segments);
     const playback = useSegmentPlayback(segments, gen.generateSegmentAudio, gen.preloadNextSegments, {
       isPaginated: false,
       currentPage: 0,
@@ -202,6 +203,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   resetAudioCacheManager();
   mocks.rows.clear();
+  mocks.projectPresent = true;
   mocks.log.length = 0;
   mocks.player = new FakeAudioPlayer();
   Object.assign(mocks.playerState, { isPlaying: false, currentTime: 0, totalDuration: 0 });
@@ -216,6 +218,52 @@ afterEach(() => {
 });
 
 describe('sample chapter playback queue', () => {
+  it('does not play a held cache hit after a peer deletes its project', async () => {
+    const cache = getAudioCacheManager();
+    const { result } = renderReader();
+    await act(async () => {});
+    const blob = new Blob(['cached segment']);
+    mocks.blobSegment.set(blob, 0);
+    await cache.save({
+      id: 'p-0', projectId: 'p', chunkIndex: 0, blob,
+      provider: 'kokoro', voiceId: 'af_heart', sizeBytes: blob.size,
+      createdAt: new Date(0), accessedAt: new Date(0),
+    });
+    const readCache = cache.get.bind(cache);
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let read!: (blob: Blob | undefined) => void;
+    const readResult = new Promise<Blob | undefined>(resolve => { read = resolve; });
+    const get = vi.spyOn(cache, 'get').mockImplementationOnce(async (...args) => {
+      const audio = await readCache(...args);
+      read(audio?.blob);
+      await held;
+      return audio;
+    });
+    try {
+      let playback!: Promise<void>;
+      await act(async () => {
+        playback = result.current.playback.handlePlayPause();
+        expect(await readResult).toBe(blob);
+      });
+      expect(result.current.playback.isPreparing).toBe(true);
+      mocks.projectPresent = false;
+      mocks.rows.clear();
+      await act(async () => {
+        release();
+        await playback;
+      });
+      expect(played()).toEqual([]);
+      expect((mocks.player as FakeAudioPlayer).isLoaded).toBe(false);
+      expect(result.current.playback.isPreparing).toBe(false);
+      expect(mocks.playerState.totalDuration).toBe(0);
+      expect(synthesize).not.toHaveBeenCalled();
+    } finally {
+      release();
+      get.mockRestore();
+    }
+  });
+
   it('has five segments in the sample', () => {
     expect(segments).toHaveLength(5);
   });

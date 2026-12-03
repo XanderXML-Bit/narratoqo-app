@@ -81,6 +81,7 @@ export const createPlayerSlice: StateCreator<
         currentProjectId: projectId,
         currentChunkIndex: 0,
         currentTime: 0,
+        totalDuration: 0,
         currentWordIndex: -1,
         isPlaying: false,
       },

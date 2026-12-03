@@ -6,12 +6,17 @@ export interface CacheFilter {
   voiceId: string;
 }
 
+interface ProjectAudioCache {
+  resident: Map<number, CachedAudio>;
+  evicted: Set<number>;
+}
+
 /**
  * Memory cache manager for IndexedDB audio cache.
  * Batch loads audio blobs to avoid reading them one at a time.
  */
 class AudioCacheManagerImpl {
-  private cache = new Map<string, Map<number, CachedAudio>>();
+  private cache = new Map<string, ProjectAudioCache>();
   private lruUpdates = new Map<string, Set<number>>();
   private flushTimer: number | null = null;
   private memoryCacheBytes = 0;
@@ -37,28 +42,16 @@ class AudioCacheManagerImpl {
     }
 
     const projectCache = this.cache.get(projectId);
-    if (projectCache) {
-      const cached = projectCache.get(chunkIndex);
-      if (cached) {
-        // If filter provided, check provider/voice match
-        if (filter && (cached.provider !== filter.provider || cached.voiceId !== filter.voiceId)) {
-          // Cache exists but for different provider/voice - return undefined
-          // The old audio stays in DB for when user switches back
-          return undefined;
-        }
-        // Queue LRU update instead of immediate write
-        this.queueLRUUpdate(projectId, chunkIndex);
-        return cached;
-      }
-      // Not in memory cache - it doesn't exist in DB either
-      return undefined;
-    }
+    let cached = projectCache?.resident.get(chunkIndex);
 
-    // Not preloaded - fall back to direct DB query
-    const cached = await db.audioCache
-      .where('[projectId+chunkIndex]')
-      .equals([projectId, chunkIndex])
-      .first();
+    if (!cached) {
+      // Prefetch saw every row. Only evicted chunks need a disk lookup.
+      if (projectCache && !projectCache.evicted.has(chunkIndex)) return undefined;
+      cached = await db.audioCache
+        .where('[projectId+chunkIndex]')
+        .equals([projectId, chunkIndex])
+        .first();
+    }
 
     if (cached) {
       // If filter provided, check provider/voice match
@@ -94,15 +87,8 @@ class AudioCacheManagerImpl {
       }
     }
 
-    // Remove old project cache size if re-prefetching
-    const oldCache = this.cache.get(projectId);
-    if (oldCache) {
-      for (const item of oldCache.values()) {
-        this.memoryCacheBytes -= item.sizeBytes;
-      }
-    }
-
-    this.cache.set(projectId, projectCache);
+    this.removeFromMemoryTracking(projectId);
+    this.cache.set(projectId, { resident: projectCache, evicted: new Set() });
 
     // Track new memory usage
     for (const item of projectCache.values()) {
@@ -122,11 +108,12 @@ class AudioCacheManagerImpl {
     // Update memory cache if project is loaded
     const projectCache = this.cache.get(audio.projectId);
     if (projectCache) {
-      const existing = projectCache.get(audio.chunkIndex);
+      const existing = projectCache.resident.get(audio.chunkIndex);
       if (existing) {
         this.memoryCacheBytes -= existing.sizeBytes;
       }
-      projectCache.set(audio.chunkIndex, audio);
+      projectCache.evicted.delete(audio.chunkIndex);
+      projectCache.resident.set(audio.chunkIndex, audio);
       this.memoryCacheBytes += audio.sizeBytes;
       this.evictMemoryCache();
     }
@@ -152,7 +139,7 @@ class AudioCacheManagerImpl {
   private removeFromMemoryTracking(projectId: string): void {
     const projectCache = this.cache.get(projectId);
     if (projectCache) {
-      for (const item of projectCache.values()) {
+      for (const item of projectCache.resident.values()) {
         this.memoryCacheBytes -= item.sizeBytes;
       }
       this.cache.delete(projectId);
@@ -223,7 +210,7 @@ class AudioCacheManagerImpl {
     // Collect all entries with access time
     const entries: { projectId: string; chunkIndex: number; accessedAt: Date; sizeBytes: number }[] = [];
     for (const [projectId, projectCache] of this.cache) {
-      for (const [chunkIndex, cached] of projectCache) {
+      for (const [chunkIndex, cached] of projectCache.resident) {
         entries.push({ projectId, chunkIndex, accessedAt: cached.accessedAt, sizeBytes: cached.sizeBytes });
       }
     }
@@ -236,9 +223,10 @@ class AudioCacheManagerImpl {
       if (this.memoryCacheBytes <= AudioCacheManagerImpl.MAX_MEMORY_CACHE_BYTES) break;
       const projectCache = this.cache.get(entry.projectId);
       if (projectCache) {
-        projectCache.delete(entry.chunkIndex);
+        projectCache.resident.delete(entry.chunkIndex);
+        projectCache.evicted.add(entry.chunkIndex);
         this.memoryCacheBytes -= entry.sizeBytes;
-        if (projectCache.size === 0) {
+        if (projectCache.resident.size === 0) {
           this.cache.delete(entry.projectId);
         }
       }
