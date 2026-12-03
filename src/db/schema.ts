@@ -29,7 +29,10 @@ export class NarratoqoDB extends Dexie {
 export const db = new NarratoqoDB();
 
 // Helper functions
-export async function getProject(id: string): Promise<Project | undefined> {
+export function getProject(id: string): Promise<Project | undefined>;
+export function getProject(id: string, select: 'id'): Promise<string | undefined>;
+export async function getProject(id: string, select?: 'id'): Promise<Project | string | undefined> {
+  if (select === 'id') return (await projectExists(id)) ? id : undefined;
   return db.projects.get(id);
 }
 

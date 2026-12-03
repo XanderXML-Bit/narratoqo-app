@@ -15,7 +15,7 @@ const audio = vi.hoisted(() => ({
   getProvider: vi.fn(() => { throw Error('Unexpected synthesis'); }),
 }));
 
-vi.mock('@/db/schema', () => ({ getProject: vi.fn(), projectExists: async () => true }));
+vi.mock('@/db/schema', () => ({ getProject: vi.fn() }));
 vi.mock('@/hooks/useTTSProvider', () => ({ useTTSProvider: () => audio.getProvider }));
 vi.mock('@/components/FullAudioView', () => ({
   FullAudioView: ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>Back to segments</button>,

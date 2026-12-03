@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useProjectState, useProjectActions, usePlayerState, usePlayerActions, useUIActions } from '@/stores';
-import { projectExists } from '@/db/schema';
+import { getProject } from '@/db/schema';
 import { getAudioPlayer } from '@/services/audio';
 import { findNextReadableSegment, getPageForSegment, hasReadableText, type TextSegment } from '@/services/segmentation';
 import type { CachedAudio, WordTiming } from '@/types';
@@ -237,7 +237,7 @@ export function useSegmentPlayback(
     // A peer can delete the project while the cache result or decoded audio is pending.
     let canPlay = false;
     try {
-      canPlay = await projectExists(currentProject.id);
+      canPlay = (await getProject(currentProject.id, 'id')) !== undefined;
     } catch (error) {
       if (isCurrent()) {
         addToast({ type: 'error', message: error instanceof Error ? error.message : 'Failed to load project' });

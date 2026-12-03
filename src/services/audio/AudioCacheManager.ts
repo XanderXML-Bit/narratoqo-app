@@ -1,4 +1,4 @@
-import { db, projectExists, saveCachedAudio } from '@/db/schema';
+import { db, getProject, saveCachedAudio } from '@/db/schema';
 import type { CachedAudio, TTSProviderType } from '@/types';
 
 export interface CacheFilter {
@@ -34,13 +34,6 @@ class AudioCacheManagerImpl {
     chunkIndex: number,
     filter?: CacheFilter
   ): Promise<CachedAudio | undefined> {
-    // A peer connection can delete the project without updating this cache.
-    if (this.cache.has(projectId) && !(await projectExists(projectId))) {
-      this.removeFromMemoryTracking(projectId);
-      this.lruUpdates.delete(projectId);
-      return undefined;
-    }
-
     const projectCache = this.cache.get(projectId);
     let cached = projectCache?.resident.get(chunkIndex);
 
@@ -56,6 +49,12 @@ class AudioCacheManagerImpl {
     if (cached) {
       // If filter provided, check provider/voice match
       if (filter && (cached.provider !== filter.provider || cached.voiceId !== filter.voiceId)) {
+        return undefined;
+      }
+      // A peer can delete the project without updating this cache.
+      if (projectCache && (await getProject(projectId, 'id')) === undefined) {
+        this.removeFromMemoryTracking(projectId);
+        this.lruUpdates.delete(projectId);
         return undefined;
       }
       this.queueLRUUpdate(projectId, chunkIndex);

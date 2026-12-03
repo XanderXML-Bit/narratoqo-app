@@ -16,7 +16,6 @@ const boundary = vi.hoisted(() => ({
   player: { pause: vi.fn(), unload: vi.fn(), setCallbacks: vi.fn(), load: vi.fn(), play: vi.fn() },
 }));
 vi.mock('@/db/schema', () => ({ getProject: boundary.getProject,
-  projectExists: async () => true,
   db: { audioCache: { where: boundary.where } } }));
 vi.mock('@/hooks/useTTSProvider', () => ({ useTTSProvider: () => () => ({ synthesize: boundary.synthesize }) }));
 vi.mock('@/services/tts/KokoroProvider', () => ({ KokoroProvider: { VOICES: [] } }));

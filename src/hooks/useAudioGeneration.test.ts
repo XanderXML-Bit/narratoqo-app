@@ -36,6 +36,7 @@ vi.mock('@/db/schema', () => {
   });
   return {
     projectExists: mocks.projectExists,
+    getProject: async (id: string) => id === mocks.projectState.currentProject.id ? id : undefined,
     saveCachedAudio: put,
     db: {
       audioCache: {

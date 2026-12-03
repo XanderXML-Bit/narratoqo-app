@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock Dexie before importing
 vi.mock('@/db/schema', () => ({
-  projectExists: async () => true,
+  getProject: async (id: string) => id,
   db: {
     audioCache: {
       where: vi.fn().mockReturnValue({
