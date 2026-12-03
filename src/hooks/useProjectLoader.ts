@@ -1,73 +1,48 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useProjectActions, usePlayerActions, useSettingsState, useUIActions } from '@/stores';
+import { useProjectActions, usePlayerActions, useUIActions } from '@/stores';
 import { getProject } from '@/db/schema';
-import { getAudioCacheManager } from '@/services/audio';
 import { segmentText, paginateSegments, type TextSegment, type SegmentPage } from '@/services/segmentation';
 
 const SEGMENTS_PER_PAGE = 5;
+const EMPTY_READER = { segments: [], pages: [] };
 
-export interface UseProjectLoaderResult {
-  segments: TextSegment[];
-  pages: SegmentPage[];
-  initialAudioStatus: Record<number, 'idle' | 'generating' | 'ready'>;
-}
-
-/** Loads a project from the database, segments its text, and checks initial audio cache status. */
-export function useProjectLoader(projectId: string | undefined): UseProjectLoaderResult {
+/** Load the selected project and paginate its text. */
+export function useProjectLoader(projectId: string | undefined) {
   const navigate = useNavigate();
   const { setCurrentProject } = useProjectActions();
-  const playerActions = usePlayerActions();
-  const settings = useSettingsState();
+  const { setPlayerProjectId } = usePlayerActions();
   const { addToast } = useUIActions();
-
-  const [segments, setSegments] = useState<TextSegment[]>([]);
-  const [pages, setPages] = useState<SegmentPage[]>([]);
-  const [initialAudioStatus, setInitialAudioStatus] = useState<Record<number, 'idle' | 'generating' | 'ready'>>({});
-
-  const audioCacheManager = getAudioCacheManager();
+  const [reader, setReader] = useState<{ id: string; segments: TextSegment[]; pages: SegmentPage[] }>();
 
   useEffect(() => {
+    let active = true;
+    setCurrentProject(null);
+    setPlayerProjectId(null);
     async function loadProject() {
       if (!projectId) return;
-
       try {
         const project = await getProject(projectId);
+        if (!active) return;
         if (project) {
+          const segments = segmentText(project.originalContent, project.id);
+          setReader({ id: project.id, segments, pages: paginateSegments(segments, SEGMENTS_PER_PAGE) });
           setCurrentProject(project);
-          playerActions.setPlayerProjectId(project.id);
-
-          const textSegments = segmentText(project.originalContent, project.id);
-          setSegments(textSegments);
-
-          const segmentPages = paginateSegments(textSegments, SEGMENTS_PER_PAGE);
-          setPages(segmentPages);
-
-          const cacheFilter = {
-            provider: settings.defaultProvider,
-            voiceId: settings.defaultVoiceId,
-          };
-          const audioStatus = await audioCacheManager.prefetch(project.id, cacheFilter);
-          if (audioStatus.size > 0) {
-            const statusRecord: Record<number, 'idle' | 'generating' | 'ready'> = {};
-            textSegments.forEach((_, idx) => {
-              statusRecord[idx] = audioStatus.has(idx) ? 'ready' : 'idle';
-            });
-            setInitialAudioStatus(statusRecord);
-          }
+          setPlayerProjectId(project.id);
         } else {
           addToast({ type: 'error', message: 'Project not found' });
           navigate('/');
         }
       } catch {
+        if (!active) return;
         addToast({ type: 'error', message: 'Failed to load project' });
         navigate('/');
       }
     }
 
-    loadProject();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, setCurrentProject, playerActions, addToast, navigate]);
+    void loadProject();
+    return () => { active = false; };
+  }, [projectId, setCurrentProject, setPlayerProjectId, addToast, navigate]);
 
-  return { segments, pages, initialAudioStatus };
+  return reader && reader.id === projectId ? reader : EMPTY_READER;
 }

@@ -89,7 +89,7 @@ export function FullAudioView({
         const reuse = !!segments && await exporter.hasAllSegmentAudio(projectId, segments, cacheFilter);
         if (cancelled) return;
         const result = reuse
-          ? await exporter.exportFullAudio(projectId, segments!, { format: 'wav', onProgress, cacheFilter })
+          ? await exporter.exportFullAudio(projectId, segments!, { format: 'wav', onProgress, cacheFilter, signal: abort.signal })
           : await exporter.generateFullAudio(projectId, originalContent, provider, voiceId, {
               format: 'wav',
               onProgress,

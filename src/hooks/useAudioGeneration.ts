@@ -19,7 +19,7 @@ export interface UseAudioGenerationResult {
 /** Manages TTS audio generation with caching and deduplication. */
 export function useAudioGeneration(
   segments: TextSegment[],
-  initialAudioStatus: Record<number, 'idle' | 'generating' | 'ready'>,
+  onCacheError?: () => void,
 ): UseAudioGenerationResult {
   const { currentProject } = useProjectState();
   const settings = useSettingsState();
@@ -36,40 +36,40 @@ export function useAudioGeneration(
   const synthesisQueueRef = useRef<SynthesisQueue | null>(null);
   if (!synthesisQueueRef.current) synthesisQueueRef.current = new SynthesisQueue();
 
-  // Sync initial audio status from loader
-  useEffect(() => {
-    if (Object.keys(initialAudioStatus).length > 0) {
-      setSegmentAudioStatus(initialAudioStatus);
-    }
-  }, [initialAudioStatus]);
+  const projectId = currentProject?.id;
+  const [statusProjectId, setStatusProjectId] = useState(projectId);
+  if (statusProjectId !== projectId) {
+    setStatusProjectId(projectId);
+    setSegmentAudioStatus({});
+  }
 
-  // Re-check audio cache when provider/voice changes
+  const segmentCount = segments.length;
   useEffect(() => {
-    if (!currentProject || segments.length === 0) return;
-
-    async function updateAudioStatus() {
-      const cacheFilter = {
-        provider: settings.defaultProvider,
-        voiceId: settings.defaultVoiceId,
-      };
-      const audioStatus = await audioCacheManager.prefetch(currentProject!.id, cacheFilter);
-      const statusRecord: Record<number, 'idle' | 'generating' | 'ready'> = {};
-      segments.forEach((_, idx) => {
-        statusRecord[idx] = audioStatus.has(idx) ? 'ready' : 'idle';
-      });
-      setSegmentAudioStatus(prev => {
-        // Preserve 'generating' status
-        const merged: Record<number, 'idle' | 'generating' | 'ready'> = {};
-        segments.forEach((_, idx) => {
-          merged[idx] = prev[idx] === 'generating' ? 'generating' : statusRecord[idx];
+    if (!projectId || !segmentCount) return;
+    let active = true;
+    async function updateAudioStatus(id: string) {
+      try {
+        const cache = await audioCacheManager.prefetch(id, {
+          provider: settings.defaultProvider,
+          voiceId: settings.defaultVoiceId,
         });
-        return merged;
-      });
+        if (!active) return;
+        setSegmentAudioStatus(prev => {
+          const next: typeof prev = {};
+          for (let idx = 0; idx < segmentCount; idx++) {
+            next[idx] = prev[idx] === 'generating' ? 'generating' : cache.has(idx) ? 'ready' : 'idle';
+          }
+          return next;
+        });
+      } catch {
+        if (!active) return;
+        addToast({ type: 'error', message: 'Failed to load project' });
+        onCacheError?.();
+      }
     }
-
-    updateAudioStatus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentProject, segments.length, settings.defaultProvider, settings.defaultVoiceId]);
+    void updateAudioStatus(projectId);
+    return () => { active = false; };
+  }, [projectId, segmentCount, settings.defaultProvider, settings.defaultVoiceId, audioCacheManager, addToast, onCacheError]);
 
   const generateSegmentAudio = useCallback(async (segmentIndex: number, showSpinner = true): Promise<CachedAudio | undefined> => {
     if (!currentProject || !segments[segmentIndex]) return undefined;
