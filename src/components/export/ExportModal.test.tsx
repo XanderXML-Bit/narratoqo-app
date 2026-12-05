@@ -15,9 +15,10 @@ const defaultProps = {
   onClose: vi.fn(),
   projectId: 'p1',
   projectTitle: 'My Audiobook',
+  cacheFilter: { provider: 'piper' as const, voiceId: 'fixture' },
   segments: [
-    { index: 0, text: 'Hello world', type: 'narrative' as const, speaker: '' },
-    { index: 1, text: 'Second segment', type: 'narrative' as const, speaker: '' },
+    { id: 'first', index: 0, text: 'Hello world', type: 'sentence' as const, startOffset: 0, endOffset: 11, hasAudio: true, isGenerating: false },
+    { id: 'second', index: 1, text: 'Second segment', type: 'sentence' as const, startOffset: 12, endOffset: 26, hasAudio: true, isGenerating: false },
   ],
   segmentAudioStatus: { 0: true, 1: true } as Record<number, boolean>,
 };

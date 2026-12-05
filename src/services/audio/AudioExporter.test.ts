@@ -32,6 +32,7 @@ describe('AudioExporter', () => {
       segments: [
         {
           segmentIndex: 0,
+          sourceRange: { startOffset: 0, endOffset: 16 },
           globalStartTime: 0,
           globalEndTime: 30,
           words: [
@@ -42,6 +43,7 @@ describe('AudioExporter', () => {
         },
         {
           segmentIndex: 1,
+          sourceRange: { startOffset: 18, endOffset: 32 },
           globalStartTime: 30,
           globalEndTime: 60,
           words: [
@@ -52,6 +54,7 @@ describe('AudioExporter', () => {
         },
         {
           segmentIndex: 2,
+          sourceRange: { startOffset: 34, endOffset: 51 },
           globalStartTime: 60,
           globalEndTime: 100,
           words: [
@@ -190,6 +193,7 @@ describe('AudioExporter', () => {
         segments: [
           {
             segmentIndex: 0,
+            sourceRange: { startOffset: 0, endOffset: 11 },
             globalStartTime: 0,
             globalEndTime: 50,
             words: [
@@ -220,6 +224,7 @@ describe('AudioExporter', () => {
       segments: [
         {
           segmentIndex: 0,
+          sourceRange: { startOffset: 0, endOffset: 16 },
           globalStartTime: 0,
           globalEndTime: 30,
           words: [
@@ -229,6 +234,7 @@ describe('AudioExporter', () => {
         },
         {
           segmentIndex: 1,
+          sourceRange: { startOffset: 18, endOffset: 32 },
           globalStartTime: 30,
           globalEndTime: 60,
           words: [
@@ -238,6 +244,7 @@ describe('AudioExporter', () => {
         },
         {
           segmentIndex: 2,
+          sourceRange: { startOffset: 34, endOffset: 51 },
           globalStartTime: 60,
           globalEndTime: 100,
           words: [
@@ -291,9 +298,18 @@ describe('AudioExporter', () => {
       projectId: 'test',
       totalDuration: 100,
       segments: [
-        { segmentIndex: 0, globalStartTime: 0, globalEndTime: 30, words: [] },
-        { segmentIndex: 1, globalStartTime: 30, globalEndTime: 60, words: [] },
-        { segmentIndex: 2, globalStartTime: 60, globalEndTime: 100, words: [] },
+        {
+          segmentIndex: 0, sourceRange: { startOffset: 0, endOffset: 10 },
+          globalStartTime: 0, globalEndTime: 30, words: [],
+        },
+        {
+          segmentIndex: 1, sourceRange: { startOffset: 12, endOffset: 20 },
+          globalStartTime: 30, globalEndTime: 60, words: [],
+        },
+        {
+          segmentIndex: 2, sourceRange: { startOffset: 22, endOffset: 30 },
+          globalStartTime: 60, globalEndTime: 100, words: [],
+        },
       ],
       createdAt: new Date(),
       contentHash: 'test',
@@ -323,9 +339,18 @@ describe('AudioExporter', () => {
       projectId: 'test',
       totalDuration: 100,
       segments: [
-        { segmentIndex: 0, globalStartTime: 0, globalEndTime: 30, words: [] },
-        { segmentIndex: 1, globalStartTime: 30, globalEndTime: 60, words: [] },
-        { segmentIndex: 2, globalStartTime: 60, globalEndTime: 100, words: [] },
+        {
+          segmentIndex: 0, sourceRange: { startOffset: 0, endOffset: 10 },
+          globalStartTime: 0, globalEndTime: 30, words: [],
+        },
+        {
+          segmentIndex: 1, sourceRange: { startOffset: 12, endOffset: 20 },
+          globalStartTime: 30, globalEndTime: 60, words: [],
+        },
+        {
+          segmentIndex: 2, sourceRange: { startOffset: 22, endOffset: 30 },
+          globalStartTime: 60, globalEndTime: 100, words: [],
+        },
       ],
       createdAt: new Date(),
       contentHash: 'test',

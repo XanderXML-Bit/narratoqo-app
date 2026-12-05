@@ -39,11 +39,10 @@ vi.mock('@/services/audio', () => ({ getAudioPlayer: () => ({ seek: vi.fn(), pau
 vi.mock('@/hooks/useProjectLoader', () => ({
   useProjectLoader: () => ({
     segments: [
-      { index: 0, text: 'One.', startOffset: 0, endOffset: 4 },
-      { index: 1, text: 'Two.', startOffset: 5, endOffset: 9 },
+      { id: 'p-seg-0', index: 0, text: 'One.', startOffset: 0, endOffset: 4 },
+      { id: 'p-seg-1', index: 1, text: 'Two.', startOffset: 5, endOffset: 9 },
     ],
     pages: [],
-    initialAudioStatus: {},
   }),
 }));
 

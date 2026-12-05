@@ -22,64 +22,47 @@ export interface WordOffsetInfo {
   timing: WordTiming;
 }
 
-/**
- * Build word offset map by searching for each word in the original text.
- * This correctly handles irregular whitespace, newlines, and other formatting.
- */
+// Test both sides in the original string. A boundary may contain a surrogate pair.
+function insideWord(text: string, index: number): boolean {
+  return /[\p{L}\p{M}\p{N}_]$/u.test(text.slice(Math.max(0, index - 2), index)) &&
+    /^[\p{L}\p{M}\p{N}_]/u.test(text.slice(index, index + 2));
+}
+
+/** Return only source matches. Each match retains its original provider index. */
 export function buildWordOffsetMap(
   originalText: string,
-  timing: WordTiming[]
+  timing: WordTiming[],
+  { startOffset, endOffset }: Pick<TextSegment, 'startOffset' | 'endOffset'> = {
+    startOffset: 0, endOffset: originalText.length,
+  },
 ): WordOffsetInfo[] {
-  const wordOffsets: WordOffsetInfo[] = [];
-  let searchPosition = 0;
-
-  for (let i = 0; i < timing.length; i++) {
-    const word = timing[i];
-    const wordText = word.word.trim();
-
-    // Search for this word starting from the current position
-    // Handle punctuation: TTS might strip or keep punctuation differently
-    let foundIndex = originalText.indexOf(wordText, searchPosition);
-    let matchedLength = wordText.length;
-
-    // Search punctuation variants and retain the actual matched source length.
-    if (foundIndex === -1 && wordText.length > 1) {
-      const withoutTrailing = wordText.replace(/[.,!?;:'")\]”’]+$/, '');
-      const withoutLeading = wordText.replace(/^['"([“‘]+/, '');
-      const withoutBoth = withoutTrailing.replace(/^['"([“‘]+/, '');
-      for (const candidate of [withoutTrailing, withoutLeading, withoutBoth]) {
-        if (candidate.length === 0) continue;
-        foundIndex = originalText.indexOf(candidate, searchPosition);
-        if (foundIndex !== -1) {
-          matchedLength = candidate.length;
-          break;
-        }
-      }
+  const offsets: WordOffsetInfo[] = [];
+  const source = originalText.slice(startOffset, endOffset);
+  let cursor = 0;
+  for (const [wordIndex, word] of timing.entries()) {
+    const token = word.word.trim();
+    if (!token) continue;
+    const leading = token.match(/^["'([“‘]+/)?.[0] ?? '';
+    const trailing = token.slice(leading.length).match(/[.,!?;:'")\]”’]+$/)?.[0] ?? '';
+    const core = token.slice(leading.length, token.length - trailing.length) || token;
+    // Match the first whole occurrence, even if a later one matches the punctuation exactly.
+    let start = source.indexOf(core, cursor);
+    while (start !== -1 && (
+      insideWord(originalText, startOffset + start) || insideWord(originalText, startOffset + start + core.length)
+    )) {
+      start = source.indexOf(core, start + 1);
     }
-
-    if (foundIndex !== -1) {
-      wordOffsets.push({
-        wordIndex: i,
-        charStart: foundIndex,
-        charEnd: foundIndex + matchedLength,
-        timing: word,
-      });
-      searchPosition = foundIndex + matchedLength;
-    } else {
-      // Fallback: estimate position based on previous words
-      // This handles cases where TTS normalizes text differently
-      const estimatedStart = searchPosition;
-      wordOffsets.push({
-        wordIndex: i,
-        charStart: estimatedStart,
-        charEnd: estimatedStart + wordText.length,
-        timing: word,
-      });
-      searchPosition = estimatedStart + wordText.length + 1;
+    if (start === -1) continue;
+    let end = start + core.length;
+    if (core !== token) {
+      const quotedStart = start - leading.length;
+      if (quotedStart >= cursor && source.startsWith(leading, quotedStart)) start = quotedStart;
+      if (source.startsWith(trailing, end)) end += trailing.length;
     }
+    offsets.push({ wordIndex, charStart: startOffset + start, charEnd: startOffset + end, timing: word });
+    cursor = end;
   }
-
-  return wordOffsets;
+  return offsets;
 }
 
 /**
