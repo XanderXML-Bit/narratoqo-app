@@ -36,11 +36,28 @@ import { useAudioGeneration } from '@/hooks/useAudioGeneration';
 import { useSegmentPlayback, SEEK_STEP_SECONDS } from '@/hooks/useSegmentPlayback';
 
 
+function useReaderLayout() {
+  const [isPaginated, setIsPaginated] = useState(false);
+  const [viewMode, setViewMode] = useState<'segmented' | 'continuous'>('segmented');
+  const handleTogglePaginated = useCallback(() => setIsPaginated(prev => !prev), []);
+  const handleToggleViewMode = useCallback(
+    () => setViewMode(prev => prev === 'segmented' ? 'continuous' : 'segmented'), []
+  );
+  return { isPaginated, viewMode, handleTogglePaginated, handleToggleViewMode };
+}
+
 export function Project() {
   const { id } = useParams<{ id: string }>();
+  const layout = useReaderLayout();
+  // Keep layout preferences, but retire pending playback and export requests on selection.
+  return <ProjectReader key={id} id={id} layout={layout} />;
+}
+
+function ProjectReader({ id, layout }: { id?: string; layout: ReturnType<typeof useReaderLayout> }) {
   const navigate = useNavigate();
 
-  const { currentProject } = useProjectState();
+  const { currentProject: selected } = useProjectState();
+  const currentProject = selected?.id === id ? selected : null;
   const playerState = usePlayerState();
   const playerActions = usePlayerActions();
   const settings = useSettingsState();
@@ -48,8 +65,7 @@ export function Project() {
   const { isMobile } = useDeviceDetection();
 
   // Layout state
-  const [isPaginated, setIsPaginated] = useState(false);
-  const [viewMode, setViewMode] = useState<'segmented' | 'continuous'>('segmented');
+  const { isPaginated, viewMode, handleTogglePaginated, handleToggleViewMode } = layout;
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [fullAudioMode, setFullAudioMode] = useState(false);
   const [currentPage, setCurrentPage] = useState(0);
@@ -59,11 +75,12 @@ export function Project() {
   const audioPlayer = getAudioPlayer();
 
   // Hook 1: Load project and segment text
-  const { segments, pages, initialAudioStatus } = useProjectLoader(id);
+  const { segments, pages } = useProjectLoader(id);
+  const returnToProjects = useCallback(() => navigate('/'), [navigate]);
 
   // Hook 2: Audio generation with caching and deduplication
   const { generateSegmentAudio, preloadNextSegments, cancelPreloads, segmentAudioStatus, generatingSegmentIndex } =
-    useAudioGeneration(segments, initialAudioStatus);
+    useAudioGeneration(segments, returnToProjects);
 
   // Hook 3: Segment playback and navigation
   const {
@@ -151,12 +168,6 @@ export function Project() {
     settings.defaultVoiceId ||
     'Default';
 
-  const handleBack = useCallback(() => navigate('/'), [navigate]);
-  const handleTogglePaginated = useCallback(() => setIsPaginated(prev => !prev), []);
-  const handleToggleViewMode = useCallback(
-    () => setViewMode(prev => prev === 'segmented' ? 'continuous' : 'segmented'),
-    []
-  );
   // Full Audio Mode has its own player. Stop the reader first so only one voice plays;
   // on return the reader stays stopped on the same segment until Play is pressed.
   const handleOpenFullAudio = useCallback(() => {
@@ -202,35 +213,40 @@ export function Project() {
     }
   };
 
-  // Media Session
+  const mediaSessionActive = Boolean(currentProject && segments.length && !fullAudioMode);
+  const playFromMediaSession = useCallback(() => {
+    if (!audioPlayer.isPlaying) void handlePlayPause();
+  }, [audioPlayer, handlePlayPause]);
+  const pauseFromMediaSession = useCallback(() => audioPlayer.pause(), [audioPlayer]);
+
   useMediaSession(
-    currentProject
+    mediaSessionActive && currentProject
       ? {
           title: currentProject.title,
           artist: 'Narratoqo',
           album: `Segment ${currentSegmentIndex + 1} of ${segments.length}`,
-          onPlay: handlePlayPause,
-          onPause: () => audioPlayer.pause(),
+          onPlay: playFromMediaSession,
+          onPause: pauseFromMediaSession,
           onSeekBackward: handleSeekBackward,
           onSeekForward: handleSeekForward,
-          onSeekTo: (time) => audioPlayer.seek(time),
+          onSeekTo: handleSeek,
         }
       : null
   );
 
   useEffect(() => {
-    updateMediaSessionState(playerState.isPlaying ? 'playing' : 'paused');
-  }, [playerState.isPlaying]);
+    if (mediaSessionActive) updateMediaSessionState(playerState.isPlaying ? 'playing' : 'paused');
+  }, [mediaSessionActive, playerState.isPlaying]);
 
   useEffect(() => {
-    if (playerState.totalDuration > 0) {
+    if (mediaSessionActive) {
       updateMediaSessionPosition(
         playerState.totalDuration,
         playerState.currentTime,
         playerState.playbackSpeed
       );
     }
-  }, [playerState.currentTime, playerState.totalDuration, playerState.playbackSpeed]);
+  }, [mediaSessionActive, playerState.currentTime, playerState.totalDuration, playerState.playbackSpeed]);
 
   if (!currentProject) {
     return (
@@ -266,7 +282,7 @@ export function Project() {
         currentPage={currentPage}
         pageCount={pages.length}
         isPaginated={isPaginated}
-        onBack={handleBack}
+        onBack={returnToProjects}
         providerName={providerName}
         voiceName={voiceName}
         onTogglePaginated={handleTogglePaginated}
@@ -612,6 +628,7 @@ export function Project() {
         projectTitle={currentProject.title}
         segments={segments}
         segmentAudioStatus={exportAudioStatus}
+        cacheFilter={{ provider: settings.defaultProvider, voiceId: settings.defaultVoiceId }}
       />
       </ViewErrorBoundary>
     </div>
