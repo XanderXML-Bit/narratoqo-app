@@ -29,8 +29,15 @@ export class NarratoqoDB extends Dexie {
 export const db = new NarratoqoDB();
 
 // Helper functions
-export async function getProject(id: string): Promise<Project | undefined> {
+export function getProject(id: string): Promise<Project | undefined>;
+export function getProject(id: string, select: 'id'): Promise<string | undefined>;
+export async function getProject(id: string, select?: 'id'): Promise<Project | string | undefined> {
+  if (select === 'id') return (await projectExists(id)) ? id : undefined;
   return db.projects.get(id);
+}
+
+export async function projectExists(id: string): Promise<boolean> {
+  return (await db.projects.where('id').equals(id).count()) !== 0;
 }
 
 export async function getAllProjects(): Promise<Project[]> {
@@ -74,8 +81,13 @@ export async function deleteProjectCache(projectId: string): Promise<void> {
   await db.audioCache.where('projectId').equals(projectId).delete();
 }
 
-export async function saveCachedAudio(audio: CachedAudio): Promise<string> {
-  return db.audioCache.put(audio);
+export async function saveCachedAudio(audio: CachedAudio): Promise<boolean> {
+  // Serialize the existence check and write with deleteProject's transaction.
+  return db.transaction('rw', [db.projects, db.audioCache], async () => {
+    if (!(await db.projects.get(audio.projectId))) return false;
+    await db.audioCache.put(audio);
+    return true;
+  });
 }
 
 export async function getCacheSize(): Promise<number> {

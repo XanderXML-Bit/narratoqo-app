@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ImportModal } from './ImportModal';
+import { parseTextIntoChunks } from '@/services/parser/textChunks';
+import type { TextChunk } from '@/types';
 
 // Mock react-router-dom
 vi.mock('react-router-dom', () => ({
@@ -52,6 +54,35 @@ vi.mock('@/stores', () => ({
     defaultProvider: 'openai',
   }),
 }));
+
+const opening = `...“Wait,” she said…${' along the shore'.repeat(110)} 🔭!`;
+const refrain = `🦉 We’re listening${' under the stars'.repeat(110)}?!`;
+const passages = [opening, refrain, refrain];
+
+function expectMarkedPassages(source: string, chunks: TextChunk[], marks: number[]) {
+  expect(chunks).toHaveLength(passages.length);
+  for (const [i, chunk] of chunks.entries()) {
+    expect(chunk.text, `text of passage ${i}`).toBe(passages[i]);
+    expect(chunk.index).toBe(i);
+    expect([chunk.startOffset, chunk.endOffset], `occurrence of passage ${i}`)
+      .toEqual([marks[i], marks[i + 1]]);
+    expect(source.slice(chunk.startOffset, chunk.endOffset).trim()).toBe(chunk.text);
+  }
+}
+
+async function createPastedProject(value: string) {
+  const { saveProject } = await import('@/db/schema');
+  mockIsImportModalOpen = true;
+  render(<ImportModal />);
+  fireEvent.change(screen.getByLabelText('Text Content'), { target: { value } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create Project' }));
+  await waitFor(() => expect(mockSetCurrentProject).toHaveBeenCalledTimes(1));
+  expect(saveProject).toHaveBeenCalledTimes(1);
+  const project = vi.mocked(saveProject).mock.calls[0][0];
+  expect(mockAddProject).toHaveBeenCalledWith(project);
+  expect(mockSetCurrentProject).toHaveBeenCalledWith(project);
+  return project;
+}
 
 describe('ImportModal', () => {
   beforeEach(() => {
@@ -122,15 +153,32 @@ describe('ImportModal', () => {
   });
 
   it('titles pasted text from its first line when no title is given', async () => {
-    const { saveProject } = await import('@/db/schema');
-    mockIsImportModalOpen = true;
-    render(<ImportModal />);
-    fireEvent.change(screen.getByLabelText('Text Content'), {
-      target: { value: "The Lighthouse Keeper's Ledger\n\nThe lamp was lit at dusk." },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Create Project' }));
-    await vi.waitFor(() => expect(saveProject).toHaveBeenCalled());
-    expect(vi.mocked(saveProject).mock.calls[0][0].title).toBe("The Lighthouse Keeper's Ledger");
+    const project = await createPastedProject("The Lighthouse Keeper's Ledger\n\nThe lamp was lit at dusk.");
+    expect(project.title).toBe("The Lighthouse Keeper's Ledger");
+  });
+
+  it('saves repeated pasted passages at their marked source positions', async () => {
+    const project = await createPastedProject(` \t${passages.join('\r\n\r\n')}\r\n `);
+    // The textarea exposes LF even when its input contains CRLF.
+    expect(project.originalContent).toBe(passages.join('\n\n'));
+    expectMarkedPassages(project.originalContent, project.chunks, [0, 1784, 3566, 5348]);
+  });
+
+  it('counts both code units of each CRLF when parsing the source directly', () => {
+    const source = passages.join('\r\n\r\n');
+    expectMarkedPassages(source, parseTextIntoChunks(source), [0, 1784, 3568, 5352]);
+  });
+
+  it.each(['Dusk fell.  We lit the lamp.', '...?!', '?! … !!'])('preserves the paste %j', async (source) => {
+    const project = await createPastedProject(`  ${source}\t `);
+    expect(project.originalContent).toBe(source);
+    expect(project.chunks).toMatchObject([{ text: source, startOffset: 0, endOffset: source.length }]);
+  });
+
+  it('keeps an unterminated sentence longer than the chunk target', async () => {
+    const source = 'night watch '.repeat(300).trimEnd();
+    const project = await createPastedProject(source);
+    expect(project.chunks).toMatchObject([{ text: source, startOffset: 0, endOffset: source.length }]);
   });
 
   it('counts characters without surrounding whitespace', () => {

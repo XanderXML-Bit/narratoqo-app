@@ -16,6 +16,8 @@ export interface GlobalTimingWord {
 
 export interface GlobalTimingEntry {
   segmentIndex: number;
+  /** Half-open UTF-16 range in the original document. */
+  sourceRange: Pick<TextSegment, 'startOffset' | 'endOffset'>;
   globalStartTime: number;
   globalEndTime: number;
   words: GlobalTimingWord[];
@@ -41,7 +43,7 @@ export interface ExportOptions {
   onProgress?: (progress: ExportProgress) => void;
   /** Only use cached audio made with this provider and voice. */
   cacheFilter?: CacheFilter;
-  /** Cancels generation between chunks. */
+  /** Cancels cached export between audio operations or generation between chunks. */
   signal?: AbortSignal;
 }
 
@@ -74,7 +76,8 @@ class AudioExporterImpl {
     segments: TextSegment[],
     options: ExportOptions
   ): Promise<ExportResult> {
-    const { format = 'wav', onProgress, cacheFilter } = options;
+    const { format = 'wav', onProgress, cacheFilter, signal } = options;
+    signal?.throwIfAborted();
     const cacheManager = getAudioCacheManager();
 
     // Filter to only readable segments
@@ -95,8 +98,10 @@ class AudioExporterImpl {
     const cachedAudios: CachedAudio[] = [];
 
     for (let i = 0; i < readableSegments.length; i++) {
+      signal?.throwIfAborted();
       const segment = readableSegments[i];
       const cached = await cacheManager.get(projectId, segment.index, cacheFilter);
+      signal?.throwIfAborted();
 
       if (!cached) {
         throw new Error(
@@ -114,6 +119,7 @@ class AudioExporterImpl {
     }
 
     // Phase 2: Decode and concatenate
+    signal?.throwIfAborted();
     onProgress?.({
       phase: 'concatenating',
       current: 0,
@@ -132,10 +138,12 @@ class AudioExporterImpl {
           total,
           message: `Processing segment ${current} of ${total}...`,
         });
-      }
+      },
+      signal
     );
 
     // Phase 3: Encode to target format
+    signal?.throwIfAborted();
     onProgress?.({
       phase: 'encoding',
       current: 0,
@@ -143,7 +151,9 @@ class AudioExporterImpl {
       message: `Encoding ${format.toUpperCase()}...`,
     });
 
+    signal?.throwIfAborted();
     const blob = await this.encodeAudio(buffer, format);
+    signal?.throwIfAborted();
 
     onProgress?.({
       phase: 'complete',
@@ -309,60 +319,46 @@ class AudioExporterImpl {
 
   /**
    * Concatenate audio buffers and build global timing map.
-   * Uses streaming approach: loads ONE buffer at a time to minimize memory usage.
-   * This reduces peak memory from O(n * avgBufferSize) to O(avgBufferSize).
    */
   private async concatenateAudio(
     projectId: string,
     segments: TextSegment[],
     cachedAudios: CachedAudio[],
-    onProgress: (current: number, total: number) => void
+    onProgress: (current: number, total: number) => void,
+    signal?: AbortSignal
   ): Promise<{ buffer: AudioBuffer; timingMap: GlobalTimingMap }> {
     // Create or reuse AudioContext
     if (!this.audioContext || this.audioContext.state === 'closed') {
       this.audioContext = new AudioContext();
     }
 
-    // Pass 1: Calculate total duration and collect metadata without keeping buffers
-    // This minimizes memory by not storing all decoded buffers simultaneously
-    interface AudioMeta {
-      duration: number;
-      sampleRate: number;
-      numberOfChannels: number;
-    }
-    const audioMeta: AudioMeta[] = [];
-    let totalDuration = 0;
+    const context = this.audioContext;
+    const decode = async (blob: Blob) => {
+      signal?.throwIfAborted();
+      const bytes = await blob.arrayBuffer();
+      signal?.throwIfAborted();
+      return context.decodeAudioData(bytes);
+    };
+
+    // decodeAudioData resamples each segment to the context rate. Count frames to avoid rounding up a silent frame.
+    const sampleRate = context.sampleRate;
+    let totalFrames = 0;
     let maxChannels = 1;
-    let targetSampleRate = 44100;
 
     for (let i = 0; i < cachedAudios.length; i++) {
-      const arrayBuffer = await cachedAudios[i].blob.arrayBuffer();
-      const bufferCopy = arrayBuffer.slice(0);
-      const audioBuffer = await this.audioContext.decodeAudioData(bufferCopy);
-
-      audioMeta.push({
-        duration: audioBuffer.duration,
-        sampleRate: audioBuffer.sampleRate,
-        numberOfChannels: audioBuffer.numberOfChannels,
-      });
-      totalDuration += audioBuffer.duration;
+      const audioBuffer = await decode(cachedAudios[i].blob);
+      signal?.throwIfAborted();
+      totalFrames += audioBuffer.length;
       maxChannels = Math.max(maxChannels, audioBuffer.numberOfChannels);
-      if (i === 0) targetSampleRate = audioBuffer.sampleRate;
 
       // Let GC reclaim the buffer before next iteration
       onProgress(i + 1, cachedAudios.length);
     }
 
     // Create offline context for rendering
-    const offlineContext = new OfflineAudioContext(
-      maxChannels,
-      Math.ceil(totalDuration * targetSampleRate),
-      targetSampleRate
-    );
-
-    // Pass 2: Streaming load, decode, schedule - one buffer at a time
-    // This is the key optimization: we don't keep all buffers in memory
-    let currentTime = 0;
+    signal?.throwIfAborted();
+    const offlineContext = new OfflineAudioContext(maxChannels, totalFrames, sampleRate);
+    let nextFrame = 0;
     const timingEntries: GlobalTimingEntry[] = [];
 
     for (let i = 0; i < cachedAudios.length; i++) {
@@ -370,22 +366,23 @@ class AudioExporterImpl {
       const cached = cachedAudios[i];
 
       // Decode this segment's audio (one at a time)
-      const arrayBuffer = await cached.blob.arrayBuffer();
-      const bufferCopy = arrayBuffer.slice(0);
-      const buffer = await this.audioContext.decodeAudioData(bufferCopy);
+      const buffer = await decode(cached.blob);
+      signal?.throwIfAborted();
 
       // Schedule audio playback at the correct time
       const source = offlineContext.createBufferSource();
       source.buffer = buffer;
       source.connect(offlineContext.destination);
-      source.start(currentTime);
+      const segmentStartTime = nextFrame / sampleRate;
+      source.start(segmentStartTime);
+      nextFrame += buffer.length;
 
       // Build timing entry with global offsets
-      const segmentStartTime = currentTime;
       const entry: GlobalTimingEntry = {
         segmentIndex: segment.index,
+        sourceRange: { startOffset: segment.startOffset, endOffset: segment.endOffset },
         globalStartTime: segmentStartTime,
-        globalEndTime: segmentStartTime + buffer.duration,
+        globalEndTime: nextFrame / sampleRate,
         words: (cached.timing || []).map((w: WordTiming) => ({
           word: w.word,
           globalStart: segmentStartTime + w.startTime,
@@ -395,15 +392,11 @@ class AudioExporterImpl {
         })),
       };
       timingEntries.push(entry);
-
-      currentTime += buffer.duration;
-
-      // Buffer is scheduled - let GC reclaim it before next iteration
-      // The OfflineAudioContext keeps only the scheduled audio data
     }
 
     // Render concatenated audio
     const renderedBuffer = await offlineContext.startRendering();
+    signal?.throwIfAborted();
 
     const timingMap: GlobalTimingMap = {
       projectId,

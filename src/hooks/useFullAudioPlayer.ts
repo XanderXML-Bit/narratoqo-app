@@ -80,43 +80,19 @@ export function useFullAudioPlayer(): UseFullAudioPlayerResult {
     };
   }, []);
 
-  // Track last position to avoid unnecessary state updates
-  const lastPositionRef = useRef({ segmentIndex: -1, wordIndex: -1, time: -1 });
-
   // Update current position based on global time
-  // Only updates state if position actually changed (reduces re-renders)
   const updatePositionFromTime = useCallback((currentTime: number) => {
     if (!timingMapRef.current) return;
 
     const exporter = getAudioExporter();
     const position = exporter.findPositionAtTime(timingMapRef.current, currentTime);
 
-    if (position) {
-      const last = lastPositionRef.current;
-      const segmentOrWordChanged =
-        last.segmentIndex !== position.segmentIndex ||
-        last.wordIndex !== position.wordIndex;
-
-      if (segmentOrWordChanged) {
-        lastPositionRef.current = {
-          segmentIndex: position.segmentIndex,
-          wordIndex: position.wordIndex,
-          time: currentTime,
-        };
-        setState(prev => ({
-          ...prev,
-          currentTime,
-          currentSegmentIndex: position.segmentIndex,
-          currentWordIndex: position.wordIndex,
-        }));
-      } else {
-        // Always update time for smooth progress bar (throttled by TIME_UPDATE_INTERVAL)
-        lastPositionRef.current.time = currentTime;
-        setState(prev => ({ ...prev, currentTime }));
-      }
-    } else {
-      setState(prev => ({ ...prev, currentTime }));
-    }
+    setState(prev => ({
+      ...prev,
+      currentTime,
+      currentSegmentIndex: position?.segmentIndex ?? prev.currentSegmentIndex,
+      currentWordIndex: position?.wordIndex ?? prev.currentWordIndex,
+    }));
   }, []);
 
   // Start time update loop using requestAnimationFrame (throttled to ~100ms)

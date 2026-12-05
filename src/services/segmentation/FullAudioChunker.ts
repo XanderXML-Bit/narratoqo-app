@@ -114,19 +114,30 @@ export function chunkTextForFullAudio(
     return [];
   }
 
-  // Normalize whitespace but preserve paragraph breaks
-  const normalizedText = text
-    .replace(/\r\n/g, '\n') // Normalize line endings
-    .replace(/\n{3,}/g, '\n\n') // Max 2 consecutive newlines
-    .trim();
+  // Track removed code units so chunk boundaries still refer to the original text.
+  const trimmedStart = text.trimStart();
+  const sourceStart = text.length - trimmedStart.length;
+  const trimmedText = trimmedStart.trimEnd();
+  const offsetChanges: { offset: number; removed: number }[] = [];
+  let removed = 0;
+  const normalizedText = trimmedText.replace(/(?:\r?\n)+/g, (run: string, offset: number) => {
+    const firstLength = run.startsWith('\r') ? 2 : 1;
+    const normalizedStart = offset - removed;
+    if (firstLength === 2) offsetChanges.push({ offset: normalizedStart + 1, removed: ++removed });
+    if (run.length === firstLength) return '\n';
+
+    removed += run.length - firstLength - 1;
+    offsetChanges.push({ offset: normalizedStart + 2, removed });
+    return '\n\n';
+  });
 
   // If text fits in one chunk, return as-is
   if (normalizedText.length <= maxChunkLength) {
     return [{
       index: 0,
       text: normalizedText,
-      startOffset: 0,
-      endOffset: normalizedText.length,
+      startOffset: sourceStart,
+      endOffset: sourceStart + trimmedText.length,
       boundaryType: 'end',
     }];
   }
@@ -218,6 +229,18 @@ export function chunkTextForFullAudio(
     }
   }
 
+  let changeIndex = 0;
+  let sourceShift = sourceStart;
+  const toSourceOffset = (offset: number) => {
+    while (changeIndex < offsetChanges.length && offsetChanges[changeIndex].offset <= offset) {
+      sourceShift = sourceStart + offsetChanges[changeIndex++].removed;
+    }
+    return offset + sourceShift;
+  };
+  for (const chunk of chunks) {
+    chunk.startOffset = toSourceOffset(chunk.startOffset);
+    chunk.endOffset = toSourceOffset(chunk.endOffset);
+  }
   return chunks;
 }
 

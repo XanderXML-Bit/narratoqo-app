@@ -1,0 +1,48 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`clears seekto separately and retires metadata, position, and playback on exit 1`] = `
+[
+  "{"step":"alpha playing before suspension","reader":"alpha","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Alpha reader","playback":"playing","position":{"duration":36,"position":12,"playbackRate":1},"audio":["alpha:play","alpha:seek:12"],"updates":["metadata:Alpha reader","playback:paused","position:clear","playback:playing","position:0/36@1","position:12/36@1"]}",
+  "{"step":"suspend segment reader for Full Audio","reader":"alpha","actions":[],"title":null,"playback":"none","position":null,"audio":["alpha:pause","alpha:unload"],"updates":["metadata:null","playback:none","position:clear"]}",
+  "{"step":"resume segment controls without restarting","reader":"alpha","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Alpha reader","playback":"paused","position":null,"audio":[],"updates":["metadata:Alpha reader","playback:paused","position:clear"]}",
+  "{"step":"alpha playing before exit","reader":"alpha","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Alpha reader","playback":"playing","position":{"duration":36,"position":12,"playbackRate":1},"audio":["alpha:play","alpha:seek:12"],"updates":["playback:playing","position:0/36@1","position:12/36@1"]}",
+  "{"step":"library dispatch delivered: none","reader":null,"actions":[],"title":null,"playback":"none","position":null,"audio":["alpha:pause","alpha:unload"],"updates":["metadata:null","playback:none","position:clear"]}",
+]
+`;
+
+exports[`continues to register and clear supported actions when seekforward is unsupported 1`] = `
+[
+  "{"step":"unsupported seekforward, supported play and seekto","reader":"alpha","actions":["pause","play","seekbackward","seekto"],"title":"Alpha reader","playback":"playing","position":{"duration":36,"position":9,"playbackRate":1},"audio":["alpha:play","alpha:seek:9"],"updates":["metadata:Alpha reader","unsupported:seekforward","playback:paused","position:clear","playback:playing","position:0/36@1","position:9/36@1"]}",
+  "{"step":"unsupported action does not block cleanup","reader":null,"actions":[],"title":null,"playback":"none","position":null,"audio":["alpha:pause","alpha:unload"],"updates":["metadata:null","playback:none","position:clear"]}",
+]
+`;
+
+exports[`ignores a project lookup that finishes after its reader has closed 1`] = `
+[
+  "{"step":"alpha lookup pending","reader":"loading","actions":[],"title":null,"playback":"none","position":null,"audio":[],"updates":[]}",
+  "{"step":"beta playing with alpha lookup pending","reader":"beta","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Beta reader","playback":"playing","position":{"duration":52,"position":0,"playbackRate":1},"audio":["beta:play"],"updates":["metadata:Beta reader","playback:paused","position:clear","playback:playing","position:0/52@1"]}",
+  "{"step":"late alpha lookup resolves, current seekto still targets beta","reader":"beta","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Beta reader","playback":"playing","position":{"duration":52,"position":21,"playbackRate":1},"audio":["beta:seek:21"],"updates":["position:21/52@1"]}",
+]
+`;
+
+exports[`plays and leaves through reader controls with no Media Session API 1`] = `
+[
+  "alpha:play",
+  "alpha:pause",
+  "alpha:unload",
+]
+`;
+
+exports[`retires the old actions during route replacement and sends new actions to beta 1`] = `
+[
+  "{"step":"open alpha","reader":"alpha","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Alpha reader","playback":"paused","position":null,"audio":[],"updates":["metadata:Alpha reader","playback:paused","position:clear"]}",
+  "{"step":"alpha play","reader":"alpha","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Alpha reader","playback":"playing","position":{"duration":36,"position":0,"playbackRate":1},"audio":["alpha:play"],"updates":["playback:playing","position:0/36@1"]}",
+  "{"step":"alpha pause and seekto","reader":"alpha","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Alpha reader","playback":"paused","position":{"duration":36,"position":14,"playbackRate":1},"audio":["alpha:pause","alpha:seek:14"],"updates":["playback:paused","position:14/36@1"]}",
+  "{"step":"beta loading","reader":"loading","actions":[],"title":null,"playback":"none","position":null,"audio":["alpha:pause","alpha:unload"],"updates":["metadata:null","playback:none","position:clear"]}",
+  "{"step":"open beta","reader":"beta","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Beta reader","playback":"paused","position":null,"audio":[],"updates":["metadata:Beta reader","playback:paused","position:clear"]}",
+  "{"step":"beta play","reader":"beta","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Beta reader","playback":"playing","position":{"duration":52,"position":0,"playbackRate":1},"audio":["beta:play"],"updates":["playback:playing","position:0/52@1"]}",
+  "{"step":"beta relative seeks, seekto, missing seekTime, repeated play","reader":"beta","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Beta reader","playback":"playing","position":{"duration":52,"position":23,"playbackRate":1},"audio":["beta:seek:10","beta:seek:0","beta:seek:23"],"updates":["position:10/52@1","position:0/52@1","position:23/52@1"]}",
+  "{"step":"beta pause","reader":"beta","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Beta reader","playback":"paused","position":{"duration":52,"position":23,"playbackRate":1},"audio":["beta:pause"],"updates":["playback:paused"]}",
+  "{"step":"invoke queued alpha actions","reader":"beta","actions":["pause","play","seekbackward","seekforward","seekto"],"title":"Beta reader","playback":"paused","position":{"duration":52,"position":23,"playbackRate":1},"audio":[],"updates":[]}",
+]
+`;

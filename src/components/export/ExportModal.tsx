@@ -1,7 +1,8 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { X, Download, Loader2, CheckCircle, AlertCircle } from 'lucide-react';
 import { getAudioExporter } from '@/services/audio/AudioExporter';
 import type { ExportProgress } from '@/services/audio/AudioExporter';
+import type { CacheFilter } from '@/services/audio/AudioCacheManager';
 import type { TextSegment } from '@/services/segmentation';
 
 interface ExportModalProps {
@@ -10,42 +11,48 @@ interface ExportModalProps {
   projectId: string;
   projectTitle: string;
   segments: TextSegment[];
+  cacheFilter: CacheFilter;
   /** Record of segment index to audio status (true = ready, false/undefined = not ready) */
   segmentAudioStatus: Record<number, boolean>;
 }
 
-export function ExportModal({
-  isOpen,
+export function ExportModal({ isOpen, ...props }: ExportModalProps) {
+  return isOpen ? <ExportDialog {...props} /> : null;
+}
+
+function ExportDialog({
   onClose,
   projectId,
   projectTitle,
   segments,
+  cacheFilter,
   segmentAudioStatus,
-}: ExportModalProps) {
+}: Omit<ExportModalProps, 'isOpen'>) {
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
+  const activeExport = useRef<AbortController | null>(null);
+  useEffect(() => () => activeExport.current?.abort(), []);
+
   const handleClose = useCallback(() => {
-    if (isExporting) return;
-    setError(null);
-    setSuccess(false);
-    setProgress(null);
+    activeExport.current?.abort();
     onClose();
-  }, [isExporting, onClose]);
+  }, [onClose]);
 
   // Close on Escape key
   useEffect(() => {
-    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') handleClose();
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, handleClose]);
+  }, [handleClose]);
 
   const handleExport = useCallback(async () => {
+    const controller = new AbortController();
+    activeExport.current = controller;
     setIsExporting(true);
     setError(null);
     setSuccess(false);
@@ -54,21 +61,23 @@ export function ExportModal({
       const exporter = getAudioExporter();
       const result = await exporter.exportFullAudio(projectId, segments, {
         format: 'wav',
+        cacheFilter,
         onProgress: setProgress,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
 
       // Sanitize filename
       const safeTitle = projectTitle.replace(/[^a-z0-9]/gi, '_').substring(0, 50) || 'audiobook';
       exporter.downloadBlob(result.blob, `${safeTitle}.wav`);
       setSuccess(true);
     } catch (err) {
-      setError((err as Error).message);
+      if (!controller.signal.aborted) setError((err as Error).message);
     } finally {
-      setIsExporting(false);
+      activeExport.current = null;
+      if (!controller.signal.aborted) setIsExporting(false);
     }
-  }, [projectId, projectTitle, segments]);
-
-  if (!isOpen) return null;
+  }, [projectId, projectTitle, segments, cacheFilter]);
 
   // Filter to readable segments only
   const readableSegments = segments.filter(s => /\p{L}/u.test(s.text));
@@ -94,8 +103,7 @@ export function ExportModal({
           <h2 id="export-modal-title" className="text-lg font-semibold text-text-primary">Export Audiobook</h2>
           <button
             onClick={handleClose}
-            disabled={isExporting}
-            className="p-1 text-text-muted hover:text-text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="p-1 text-text-muted hover:text-text-primary transition-colors"
             aria-label="Close"
           >
             <X className="w-5 h-5" />
@@ -186,8 +194,7 @@ export function ExportModal({
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-surface-light">
           <button
             onClick={handleClose}
-            disabled={isExporting}
-            className="px-4 py-2 text-text-secondary hover:text-text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="px-4 py-2 text-text-secondary hover:text-text-primary transition-colors"
           >
             {success ? 'Close' : 'Cancel'}
           </button>
