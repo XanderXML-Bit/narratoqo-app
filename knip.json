@@ -1,0 +1,11 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "tests/**/*.{js,mjs,cjs,jsx,ts,mts,tsx}",
+    "scripts/**/*.{js,mjs,cjs,ts,mts}",
+    "src/api/index.ts"
+  ],
+  "ignore": ["public/**"],
+  "ignoreDependencies": ["@capacitor/.+", "@capacitor-community/.+"],
+  "ignoreExportsUsedInFile": true
+}
