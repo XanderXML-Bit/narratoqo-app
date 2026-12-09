@@ -9,8 +9,5 @@ export const SPEED_OPTIONS = [
   { value: 2, label: '2x', description: 'Double speed' },
 ] as const;
 
-/** Simple speed values for compact UI (e.g. dropdown menus). */
-export const SPEED_VALUES = SPEED_OPTIONS.map((o) => o.value);
-
 /** One seek step, used by every seek control (desktop, phone, Full Audio, keyboard, media keys). */
 export const SEEK_STEP_SECONDS = 10;
