@@ -1,21 +1,5 @@
-import { expect, test as base } from '@playwright/test';
-
-const test = base.extend({
-  browser: [async ({ playwright }, use) => {
-    // Connect to an existing Chromium instance when a CDP endpoint is provided.
-    const cdpURL = process.env.PLAYWRIGHT_CDP_URL;
-    if (cdpURL) {
-      await use(await playwright.chromium.connectOverCDP(cdpURL));
-    } else {
-      const browser = await playwright.chromium.launch();
-      try {
-        await use(browser);
-      } finally {
-        await browser.close();
-      }
-    }
-  }, { scope: 'worker' }],
-});
+import { expect } from '@playwright/test';
+import { test } from './test.mjs';
 
 const modelURL = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/';
 const runtimeURL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/';

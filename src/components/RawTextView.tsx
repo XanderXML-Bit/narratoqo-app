@@ -8,16 +8,27 @@ interface WordProps {
   isActive: boolean;
   isPast: boolean;
   onClick: () => void;
+  onSpaceClaim?: () => void;
 }
 
 // Memoized Word component - only re-renders when isActive/isPast changes
-const Word = memo(function Word({ text, isActive, isPast, onClick }: WordProps) {
+const Word = memo(function Word({ text, isActive, isPast, onClick, onSpaceClaim }: WordProps) {
   return (
     <span
       role="button"
       tabIndex={0}
       onClick={onClick}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          onClick();
+        } else if (e.key === ' ' && !e.repeat && !e.defaultPrevented && !e.nativeEvent.isComposing &&
+          !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.currentTarget.isContentEditable) {
+          e.preventDefault();
+          onSpaceClaim?.();
+          onClick();
+        }
+      }}
       className={`cursor-pointer transition-all duration-100 ${
         isActive
           ? 'bg-accent/50 text-text-primary rounded px-0.5 font-medium'
@@ -87,6 +98,7 @@ interface RawTextViewProps {
   isFullAudioMode?: boolean;
   /** Callback when user clicks a position in the text (returns approximate global time) */
   onSeek?: (globalTime: number) => void;
+  onSpaceClaim?: () => void;
 }
 
 /**
@@ -101,6 +113,7 @@ export function RawTextView({
   currentGlobalTime = 0,
   isFullAudioMode = false,
   onSeek,
+  onSpaceClaim,
 }: RawTextViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const currentWordRef = useRef<HTMLSpanElement>(null);
@@ -117,13 +130,15 @@ export function RawTextView({
 
   // Memoize the flat word list to avoid rebuilding on every render
   const allWords = useMemo(() => timingMap?.segments.flatMap(segment => segment.words) ?? [], [timingMap]);
-  // Cached word offsets can be local to the segment. Match within its source range instead.
+  // Prefer each word's stored range. The mapper checks it against this segment's source.
   const offsets = useMemo(() => {
     if (!isFullAudioMode || !timingMap) return [];
     let firstWordIndex = 0;
     return timingMap.segments.flatMap(({ sourceRange, words }) => {
-      const timing = words.map(({ word, globalStart, globalEnd }) => ({
+      const timing = words.map(({ word, globalStart, globalEnd, charStart, charEnd }) => ({
         word, startTime: globalStart, endTime: globalEnd,
+        charStart: charStart === undefined ? undefined : charStart - sourceRange.startOffset,
+        charEnd: charEnd === undefined ? undefined : charEnd - sourceRange.startOffset,
       }));
       const matches = buildWordOffsetMap(originalContent, timing, sourceRange)
         .map(({ wordIndex, charStart, charEnd }) => ({ wordIndex: firstWordIndex + wordIndex, charStart, charEnd }));
@@ -153,6 +168,7 @@ export function RawTextView({
                   isActive={isActive}
                   isPast={wordIndex < currentWordIndex}
                   onClick={() => onSeek?.(allWords[wordIndex].globalStart)}
+                  onSpaceClaim={onSpaceClaim}
                 />
               </span>
             </Fragment>

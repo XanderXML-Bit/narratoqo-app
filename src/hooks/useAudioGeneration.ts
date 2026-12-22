@@ -1,8 +1,8 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import { useSettingsState, usePlayerActions, useUIActions, useProjectState } from '@/stores';
-import { saveCachedAudio } from '@/db/schema';
+import { projectExists } from '@/db/schema';
 import { getAudioCacheManager } from '@/services/audio';
-import { SynthesisQueue, SynthesisCancelledError } from '@/services/audio/SynthesisQueue';
+import { SynthesisQueue } from '@/services/audio/SynthesisQueue';
 import { useTTSProvider } from '@/hooks/useTTSProvider';
 import { findNextReadableSegment, type TextSegment } from '@/services/segmentation';
 import type { CachedAudio } from '@/types';
@@ -30,8 +30,19 @@ export function useAudioGeneration(
 
   const [segmentAudioStatus, setSegmentAudioStatus] = useState<Record<number, 'idle' | 'generating' | 'ready'>>({});
   const [generatingSegmentIndex, setGeneratingSegmentIndex] = useState<number | null>(null);
+  const foregroundSegmentRef = useRef<number | null>(null);
+  const foregroundRequestIdRef = useRef(0);
+  const readerMountedRef = useRef(false);
 
-  const generationPromisesRef = useRef<Map<number, Promise<CachedAudio | undefined>>>(new Map());
+  useLayoutEffect(() => {
+    readerMountedRef.current = true;
+    return () => { readerMountedRef.current = false; };
+  }, []);
+
+  const generationJobsRef = useRef(new Map<number, {
+    promise: Promise<CachedAudio | undefined>;
+    foreground: boolean;
+  }>());
   // One synthesis at a time, the segment being waited for first (see SynthesisQueue).
   const synthesisQueueRef = useRef<SynthesisQueue | null>(null);
   if (!synthesisQueueRef.current) synthesisQueueRef.current = new SynthesisQueue();
@@ -74,22 +85,38 @@ export function useAudioGeneration(
   const generateSegmentAudio = useCallback(async (segmentIndex: number, showSpinner = true): Promise<CachedAudio | undefined> => {
     if (!currentProject || !segments[segmentIndex]) return undefined;
 
-    const existingPromise = generationPromisesRef.current.get(segmentIndex);
-    if (existingPromise) {
-      // A preload is already queued or running for this segment: the listener now waits for it.
-      if (showSpinner) synthesisQueueRef.current!.promote(segmentIndex);
-      return existingPromise;
+    const requestId = showSpinner ? ++foregroundRequestIdRef.current : null;
+    if (showSpinner && foregroundSegmentRef.current !== null) {
+      // A switch retires the previous spinner before the new join can fail.
+      foregroundSegmentRef.current = null;
+      setGeneratingSegmentIndex(null);
+    }
+
+    const existingJob = generationJobsRef.current.get(segmentIndex);
+    // A shared lookup may have read the project before this caller arrived.
+    if (existingJob && !(await projectExists(currentProject.id))) return undefined;
+
+    const jobIsPending = !existingJob || generationJobsRef.current.get(segmentIndex) === existingJob;
+    if (jobIsPending && requestId === foregroundRequestIdRef.current) {
+      foregroundSegmentRef.current = segmentIndex;
+      setGeneratingSegmentIndex(segmentIndex);
+    }
+
+    if (existingJob) {
+      if (showSpinner && jobIsPending) {
+        // Keep foreground priority even if the cache lookup has not reached the queue yet.
+        existingJob.foreground = true;
+        synthesisQueueRef.current!.promote(segmentIndex);
+      }
+      return existingJob.promise;
     }
 
     let resolvePromise!: (value: CachedAudio | undefined) => void;
-    let rejectPromise!: (error: Error) => void;
-    const placeholderPromise = new Promise<CachedAudio | undefined>((resolve, reject) => {
+    const promise = new Promise<CachedAudio | undefined>(resolve => {
       resolvePromise = resolve;
-      rejectPromise = reject;
     });
-    // Callers that joined this promise handle its rejection; this keeps an unjoined one quiet.
-    placeholderPromise.catch(() => {});
-    generationPromisesRef.current.set(segmentIndex, placeholderPromise);
+    const job = { promise, foreground: showSpinner };
+    generationJobsRef.current.set(segmentIndex, job);
 
     try {
       const cacheFilter = {
@@ -103,22 +130,35 @@ export function useAudioGeneration(
         return cached;
       }
 
+      if (!(await projectExists(currentProject.id))) {
+        setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'idle' }));
+        resolvePromise(undefined);
+        return undefined;
+      }
+
       const segment = segments[segmentIndex];
 
       setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'generating' }));
-      if (showSpinner) {
-        setGeneratingSegmentIndex(segmentIndex);
-      }
-
       const provider = getTTSProvider();
+      const projectId = currentProject.id;
       const result = await synthesisQueueRef.current!.enqueue(
         segmentIndex,
-        () => provider.synthesize({
-          text: segment.text,
-          voiceId: settings.defaultVoiceId,
-        }),
-        showSpinner ? 'foreground' : 'background',
+        async () => {
+          // The project can be deleted while this job waits behind another synthesis.
+          if (!(await projectExists(projectId))) return undefined;
+          return provider.synthesize({
+            text: segment.text,
+            voiceId: settings.defaultVoiceId,
+          });
+        },
+        job.foreground ? 'foreground' : 'background',
       );
+
+      if (!result) {
+        setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'idle' }));
+        resolvePromise(undefined);
+        return undefined;
+      }
 
       const cacheEntry: CachedAudio = {
         id: `${currentProject.id}-${segmentIndex}`,
@@ -133,24 +173,25 @@ export function useAudioGeneration(
         sizeBytes: result.audioBlob.size,
       };
 
-      await saveCachedAudio(cacheEntry);
-      await audioCacheManager.save(cacheEntry);
-
-      setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'ready' }));
-      resolvePromise(cacheEntry);
-      return cacheEntry;
+      const saved = await audioCacheManager.save(cacheEntry);
+      const audio = saved ? cacheEntry : undefined;
+      setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: saved ? 'ready' : 'idle' }));
+      resolvePromise(audio);
+      return audio;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to generate audio';
-      if (showSpinner) {
+      // Retired readers can finish caching but cannot report errors to the active reader.
+      if (readerMountedRef.current && foregroundSegmentRef.current === segmentIndex) {
         addToast({ type: 'error', message });
         playerActions.setError(message);
       }
       setSegmentAudioStatus(prev => ({ ...prev, [segmentIndex]: 'idle' }));
-      rejectPromise(error as Error);
+      resolvePromise(undefined);
       return undefined;
     } finally {
-      generationPromisesRef.current.delete(segmentIndex);
-      if (showSpinner) {
+      generationJobsRef.current.delete(segmentIndex);
+      if (foregroundSegmentRef.current === segmentIndex) {
+        foregroundSegmentRef.current = null;
         setGeneratingSegmentIndex(null);
       }
     }
@@ -167,9 +208,7 @@ export function useAudioGeneration(
       if (nextIndex === -1) break;
 
       generateSegmentAudio(nextIndex, false)
-        .catch(error => {
-          if (!(error instanceof SynthesisCancelledError)) console.warn(`Preload segment ${nextIndex} failed:`, error);
-        });
+        .catch(error => console.warn(`Preload segment ${nextIndex} failed:`, error));
 
       preloaded++;
       index = nextIndex;

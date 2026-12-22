@@ -1,4 +1,4 @@
-import { db } from '@/db/schema';
+import { db, getProject, saveCachedAudio } from '@/db/schema';
 import type { CachedAudio, TTSProviderType } from '@/types';
 
 export interface CacheFilter {
@@ -13,7 +13,7 @@ interface ProjectAudioCache {
 
 /**
  * Memory cache manager for IndexedDB audio cache.
- * Reduces N+1 query pattern by batch loading project audio into memory.
+ * Batch loads audio blobs to avoid reading them one at a time.
  */
 class AudioCacheManagerImpl {
   private cache = new Map<string, ProjectAudioCache>();
@@ -49,6 +49,12 @@ class AudioCacheManagerImpl {
     if (cached) {
       // If filter provided, check provider/voice match
       if (filter && (cached.provider !== filter.provider || cached.voiceId !== filter.voiceId)) {
+        return undefined;
+      }
+      // A peer can delete the project without updating this cache.
+      if (projectCache && (await getProject(projectId, 'id')) === undefined) {
+        this.removeFromMemoryTracking(projectId);
+        this.lruUpdates.delete(projectId);
         return undefined;
       }
       this.queueLRUUpdate(projectId, chunkIndex);
@@ -93,10 +99,10 @@ class AudioCacheManagerImpl {
   }
 
   /**
-   * Save audio to cache and update memory cache.
+   * Save audio to both caches if its project still exists.
    */
-  async save(audio: CachedAudio): Promise<void> {
-    await db.audioCache.put(audio);
+  async save(audio: CachedAudio): Promise<boolean> {
+    if (!(await saveCachedAudio(audio))) return false;
 
     // Update memory cache if project is loaded
     const projectCache = this.cache.get(audio.projectId);
@@ -110,6 +116,7 @@ class AudioCacheManagerImpl {
       this.memoryCacheBytes += audio.sizeBytes;
       this.evictMemoryCache();
     }
+    return true;
   }
 
   /**

@@ -27,6 +27,7 @@ const FILE_EXTENSIONS: Record<string, SupportedFileType> = {
   '.htm': 'html',
   '.pdf': 'pdf',
   '.epub': 'epub',
+  '.text': 'text',
 };
 
 /**
@@ -66,7 +67,7 @@ export function getSupportedExtensions(): string[] {
  * Get accept string for file input
  */
 export function getAcceptString(): string {
-  return getSupportedExtensions().join(',') + ',.text';
+  return getSupportedExtensions().join(',');
 }
 
 function getFileExtension(filename: string): string {
@@ -118,21 +119,40 @@ async function parseHTMLFile(file: File): Promise<ParsedFile> {
   };
 }
 
+const BLOCK_SELECTOR = [
+  'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote',
+  'div', 'section', 'article', 'main', 'figure', 'figcaption',
+  'dl', 'dt', 'dd', 'pre', 'address',
+].join(', ');
+
 function extractTextFromBody(body: Element): string {
   const paragraphs: string[] = [];
-  const elements = body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote');
+  let pendingText = '';
 
-  elements.forEach((el) => {
-    const text = el.textContent?.trim();
-    if (text && text.length > 0) {
-      paragraphs.push(text);
-    }
-  });
-
-  if (paragraphs.length === 0) {
-    return body.textContent?.trim() || '';
+  function flushParagraph() {
+    const text = pendingText.trim();
+    if (text) paragraphs.push(text);
+    pendingText = '';
   }
 
+  function visit(node: Node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      pendingText += node.textContent ?? '';
+      return;
+    }
+
+    // Hidden subtrees are not rendered, so they are not narrated.
+    if (node instanceof Element && node.hasAttribute('hidden')) return;
+
+    // Block boundaries end a passage; inline elements keep words together.
+    const isBlock = node instanceof Element && node.matches(BLOCK_SELECTOR);
+    if (isBlock) flushParagraph();
+    node.childNodes.forEach(visit);
+    if (isBlock) flushParagraph();
+  }
+
+  visit(body);
+  flushParagraph();
   return paragraphs.join('\n\n');
 }
 

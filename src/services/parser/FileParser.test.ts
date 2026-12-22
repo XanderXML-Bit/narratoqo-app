@@ -17,6 +17,7 @@ describe('FileParser', () => {
     it('returns known extensions', () => {
       const exts = getSupportedExtensions();
       expect(exts).toContain('.txt');
+      expect(exts).toContain('.text');
       expect(exts).toContain('.md');
       expect(exts).toContain('.html');
       expect(exts).toContain('.pdf');
@@ -25,10 +26,8 @@ describe('FileParser', () => {
   });
 
   describe('getAcceptString', () => {
-    it('returns comma-separated extensions with .text', () => {
-      const accept = getAcceptString();
-      expect(accept).toContain('.txt');
-      expect(accept).toContain('.text');
+    it('advertises the extensions the parser supports', () => {
+      expect(getAcceptString().split(',')).toEqual(getSupportedExtensions());
     });
   });
 
@@ -75,6 +74,43 @@ describe('FileParser', () => {
       expect(result.content).toContain('Second paragraph');
       expect(result.content).not.toContain('alert');
       expect(result.content).not.toContain('Navigation');
+    });
+
+    it('keeps adjacent visible blocks separate and omits hidden text', async () => {
+      const html =
+        '<!doctype html><title>Boathouse log</title><article><p>First watch.</p>' +
+        '<section><div>Port lantern</div><div>Starboard lantern</div></section>' +
+        '<div hidden>Maintenance draft only.</div><p>Last watch.</p></article>';
+      const file = createFile('Boathouse.html', html, 'text/html');
+      const result = await parseFile(file);
+      expect(result.title).toBe('Boathouse log');
+      expect(result.content.split('\n\n')).toEqual([
+        'First watch.',
+        'Port lantern',
+        'Starboard lantern',
+        'Last watch.',
+      ]);
+      expect(result.content).not.toContain('Maintenance');
+    });
+
+    it('keeps inline elements inside one passage across nested blocks', async () => {
+      const html =
+        '<!doctype html><title>Channel log</title><body>Inlet marker.<nav>Do not narrate navigation.</nav>' +
+        '<p>At mid<strong>stream</strong>, we turn.</p><blockquote>Flood tide.<p>Under Keel Nine.</p>Ebb tide.</blockquote>' +
+        '<ul><li>Outer bank.<ol><li>Inner bank.</li></ol>Back to port.</li></ul>Outlet marker.</body>';
+      const file = createFile('Channel.htm', html, 'text/html');
+      const result = await parseFile(file);
+      expect(result.content.split('\n\n')).toEqual([
+        'Inlet marker.',
+        'At midstream, we turn.',
+        'Flood tide.',
+        'Under Keel Nine.',
+        'Ebb tide.',
+        'Outer bank.',
+        'Inner bank.',
+        'Back to port.',
+        'Outlet marker.',
+      ]);
     });
 
     it('uses h1 as title when no title tag', async () => {
