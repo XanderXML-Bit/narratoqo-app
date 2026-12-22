@@ -54,7 +54,8 @@ export function buildWordOffsetMap(
     let start = -1;
     const { charStart, charEnd } = word;
     if (charStart !== undefined && charEnd !== undefined && Number.isInteger(charStart) &&
-      Number.isInteger(charEnd) && charStart >= cursor && charEnd <= source.length) {
+      Number.isInteger(charEnd) && charStart >= cursor && charEnd > charStart &&
+      charEnd <= source.length) {
       const stored = source.slice(charStart, charEnd);
       const at = stored === core ? charStart : stored === token ? charStart + leading.length : -1;
       if (at !== -1 && isWhole(at)) start = at;

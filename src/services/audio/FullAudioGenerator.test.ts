@@ -221,6 +221,21 @@ describe('generateFullAudio', () => {
       expect(text.slice(word.charStart, word.charEnd)).toBe(word.word);
     });
   });
+
+  it.each([
+    ['folded newlines', `Intro${'\n'.repeat(7)}Moss Moss returns.`, 17],
+    ['unchanged text', 'Intro\n\nMoss Moss returns.', 12],
+  ])('keeps a provider range on the second repeat: %s', async (_name, text, start) => {
+    const provider = createMockProvider({
+      synthesize: vi.fn().mockResolvedValue({
+        audioBlob: new Blob(['audio']), audioUrl: 'blob:mock-audio', duration: 1,
+        timing: [{ word: 'Moss', startTime: 0, endTime: 1, charStart: 12, charEnd: 16 }],
+      }),
+    });
+    const result = await generateFullAudio({ projectId: 'project', text, provider, voiceId: 'voice' });
+    expect(result.chunks[0].chunk.text).toBe('Intro\n\nMoss Moss returns.');
+    expect(result.timingMap.segments[0].words[0]).toMatchObject({ charStart: start, charEnd: start + 4 });
+  });
 });
 
 describe('estimateFullAudioGenerationTime', () => {
