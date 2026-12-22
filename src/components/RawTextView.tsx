@@ -130,13 +130,15 @@ export function RawTextView({
 
   // Memoize the flat word list to avoid rebuilding on every render
   const allWords = useMemo(() => timingMap?.segments.flatMap(segment => segment.words) ?? [], [timingMap]);
-  // Cached word offsets can be local to the segment. Match within its source range instead.
+  // Prefer each word's stored range. The mapper checks it against this segment's source.
   const offsets = useMemo(() => {
     if (!isFullAudioMode || !timingMap) return [];
     let firstWordIndex = 0;
     return timingMap.segments.flatMap(({ sourceRange, words }) => {
-      const timing = words.map(({ word, globalStart, globalEnd }) => ({
+      const timing = words.map(({ word, globalStart, globalEnd, charStart, charEnd }) => ({
         word, startTime: globalStart, endTime: globalEnd,
+        charStart: charStart === undefined ? undefined : charStart - sourceRange.startOffset,
+        charEnd: charEnd === undefined ? undefined : charEnd - sourceRange.startOffset,
       }));
       const matches = buildWordOffsetMap(originalContent, timing, sourceRange)
         .map(({ wordIndex, charStart, charEnd }) => ({ wordIndex: firstWordIndex + wordIndex, charStart, charEnd }));

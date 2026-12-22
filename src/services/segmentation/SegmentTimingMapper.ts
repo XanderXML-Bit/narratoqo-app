@@ -28,7 +28,11 @@ function insideWord(text: string, index: number): boolean {
     /^[\p{L}\p{M}\p{N}_]/u.test(text.slice(index, index + 2));
 }
 
-/** Return only source matches. Each match retains its original provider index. */
+/**
+ * Return only source matches. Each match retains its original provider index.
+ * A word's `charStart`/`charEnd` are relative to the source range. They pick between
+ * repeated words when they match the text; otherwise the next whole occurrence wins.
+ */
 export function buildWordOffsetMap(
   originalText: string,
   timing: WordTiming[],
@@ -45,12 +49,21 @@ export function buildWordOffsetMap(
     const leading = token.match(/^["'([“‘]+/)?.[0] ?? '';
     const trailing = token.slice(leading.length).match(/[.,!?;:'")\]”’]+$/)?.[0] ?? '';
     const core = token.slice(leading.length, token.length - trailing.length) || token;
-    // Match the first whole occurrence, even if a later one matches the punctuation exactly.
-    let start = source.indexOf(core, cursor);
-    while (start !== -1 && (
-      insideWord(originalText, startOffset + start) || insideWord(originalText, startOffset + start + core.length)
-    )) {
-      start = source.indexOf(core, start + 1);
+    const isWhole = (at: number) =>
+      !insideWord(originalText, startOffset + at) && !insideWord(originalText, startOffset + at + core.length);
+    let start = -1;
+    const { charStart, charEnd } = word;
+    if (charStart !== undefined && charEnd !== undefined && Number.isInteger(charStart) &&
+      Number.isInteger(charEnd) && charStart >= cursor && charEnd > charStart &&
+      charEnd <= source.length) {
+      const stored = source.slice(charStart, charEnd);
+      const at = stored === core ? charStart : stored === token ? charStart + leading.length : -1;
+      if (at !== -1 && isWhole(at)) start = at;
+    }
+    if (start === -1) {
+      // Match the first whole occurrence, even if a later one matches the punctuation exactly.
+      start = source.indexOf(core, cursor);
+      while (start !== -1 && !isWhole(start)) start = source.indexOf(core, start + 1);
     }
     if (start === -1) continue;
     let end = start + core.length;

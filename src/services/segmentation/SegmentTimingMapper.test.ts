@@ -121,6 +121,15 @@ describe('SegmentTimingMapper', () => {
       expect(offsets[0].charStart).toBe(1);   // "Hello," after opening quote
       expect(offsets[1].charStart).toBe(9);   // "she" (after `"Hello," `)
     });
+
+    it.each([
+      ['a negative end falls back', -9, 0],
+      ['a valid range picks the second word', 16, 12],
+    ])('%s', (_name, charEnd, start) => {
+      const timing: WordTiming[] = [{ word: 'Moss', startTime: 0, endTime: 1, charStart: 12, charEnd }];
+      const [offset] = buildWordOffsetMap('Moss fades. Moss returns.', timing);
+      expect(offset).toMatchObject({ charStart: start, charEnd: start + 4 });
+    });
   });
 
   describe('mapSegmentsToTiming', () => {

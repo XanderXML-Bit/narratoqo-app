@@ -10,6 +10,7 @@ export interface GlobalTimingWord {
   word: string;
   globalStart: number;
   globalEnd: number;
+  /** Half-open UTF-16 range in the original document. */
   charStart?: number;
   charEnd?: number;
 }
@@ -387,8 +388,9 @@ class AudioExporterImpl {
           word: w.word,
           globalStart: segmentStartTime + w.startTime,
           globalEnd: segmentStartTime + w.endTime,
-          charStart: w.charStart,
-          charEnd: w.charEnd,
+          // Cached ranges are segment-local; the timing map uses document offsets.
+          charStart: w.charStart === undefined ? undefined : segment.startOffset + w.charStart,
+          charEnd: w.charEnd === undefined ? undefined : segment.startOffset + w.charEnd,
         })),
       };
       timingEntries.push(entry);

@@ -8,7 +8,7 @@ import { chunkTextForFullAudio, type FullAudioChunk } from '@/services/segmentat
 import { buildWordOffsetMap } from '@/services/segmentation/SegmentTimingMapper';
 import { estimateWordTiming } from './TimingEstimator';
 import type { TTSProvider } from '@/services/tts/TTSProvider';
-import type { TTSResult } from '@/types';
+import type { TTSResult, WordTiming } from '@/types';
 import type { GlobalTimingMap, GlobalTimingEntry, GlobalTimingWord } from './AudioExporter';
 
 // Re-export types for convenience
@@ -167,6 +167,24 @@ export async function generateFullAudio(
 }
 
 /**
+ * Move provider ranges from chunk text to its source slice. The chunker changes only
+ * whitespace, so the n-th other character matches. If it does not, drop the ranges.
+ */
+function toSourceRanges(timing: WordTiming[], chunkText: string, source: string): WordTiming[] {
+  const same = chunkText.replace(/\s/g, '') === source.replace(/\s/g, '');
+  const sourceAt = same ? Array.from(source.matchAll(/\S/g), match => match.index) : [];
+  const moved = new Map(Array.from(chunkText.matchAll(/\S/g), (match, n) => [match.index, sourceAt[n]]));
+  return timing.map(word => {
+    const last = moved.get((word.charEnd ?? 0) - 1);
+    return {
+      ...word,
+      charStart: moved.get(word.charStart ?? -1),
+      charEnd: last === undefined ? undefined : last + 1,
+    };
+  });
+}
+
+/**
  * Build GlobalTimingMap from generated chunks.
  * Maps each word to its global position in the concatenated audio.
  */
@@ -181,7 +199,9 @@ export function buildGlobalTimingMap(
     const { chunk, result, globalStartTime, globalEndTime } = generatedChunks[i];
     const sourceRange = { startOffset: chunk.startOffset, endOffset: chunk.endOffset };
     const timing = result.timing || estimateWordTiming(chunk.text, result.duration);
-    const wordOffsets = new Map(buildWordOffsetMap(originalText, timing, sourceRange)
+    const source = originalText.slice(chunk.startOffset, chunk.endOffset);
+    const sourceTiming = toSourceRanges(timing, chunk.text, source);
+    const wordOffsets = new Map(buildWordOffsetMap(originalText, sourceTiming, sourceRange)
       .map(offset => [offset.wordIndex, offset]));
 
     // Convert chunk-local timing to global timing

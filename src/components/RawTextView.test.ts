@@ -36,3 +36,35 @@ it('leaves unmatched source visible without offering a false seek target', () =>
   }
   expect(renderAt(2.2)).not.toContain('aria-current="true"');
 });
+
+it('uses a stored range to choose between repeated words, and ignores an unusable one', () => {
+  const source = 'Intro.\n\nMossy "Moss." Moss returns.';
+  const startOffset = source.indexOf('Mossy');
+  const first = source.indexOf('Moss.');
+  const second = source.indexOf('Moss returns');
+  const markedAt = (charStart?: number, charEnd?: number) => {
+    const html = renderToStaticMarkup(createElement(RawTextView, {
+      originalContent: source, isFullAudioMode: true, currentGlobalTime: 0.5,
+      timingMap: {
+        projectId: 'repeat', totalDuration: 1, createdAt: new Date(0), contentHash: 'test',
+        segments: [{
+          segmentIndex: 0, globalStartTime: 0, globalEndTime: 1,
+          sourceRange: { startOffset, endOffset: source.length },
+          words: [{ word: 'Moss', globalStart: 0, globalEnd: 1, charStart, charEnd }],
+        }],
+      },
+    }));
+    const mark = /<span\b[^>]*aria-current="true"[^>]*>/.exec(html);
+    return textOf(html.slice(0, mark?.index)).replaceAll('&quot;', '"').length;
+  };
+
+  expect(markedAt(second, second + 4)).toBe(second);
+  expect(markedAt(first, first + 4)).toBe(first);
+  // Absent, stale text, inside a longer word, outside the segment, and non-integer ranges.
+  for (const [charStart, charEnd] of [
+    [undefined, undefined], [second + 5, second + 9], [startOffset, startOffset + 4],
+    [0, 4], [second + 0.5, second + 4.5],
+  ]) {
+    expect(markedAt(charStart, charEnd)).toBe(first);
+  }
+});
